@@ -13,6 +13,15 @@ export type Printer = Schemas['PrinterResponse']
 
 /** Live printer state, from GET /printers/{id}/status and WebSocket updates. */
 export type PrinterStatus = Schemas['PrinterStatus']
+export type HmsError = Schemas['HMSErrorResponse']
+export type AmsUnit = Schemas['AMSUnit']
+export type AmsTray = Schemas['AMSTray']
+
+/** A queue entry, from GET /queue/. */
+export type QueueItem = Schemas['PrintQueueItemResponse']
+
+/** A print in Bambuddy's archive, from GET /archives/last-per-printer. */
+export type Archive = Schemas['ArchiveResponse']
 
 /** GET /updates/version. Declared without a response model, so typed here. */
 export interface BambuddyVersion {

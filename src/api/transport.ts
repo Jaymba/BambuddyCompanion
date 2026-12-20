@@ -60,6 +60,7 @@ export async function parseResponse<T>(res: Response): Promise<T> {
   if (res.ok) {
     if (res.status === 204) return undefined as T
     if (isJson) return (await res.json()) as T
+    if (contentType.startsWith('image/')) return (await res.blob()) as T
     // An HTML page where JSON was expected is an Access login or block page.
     if (isHtml) throw new SessionExpiredError()
     return (await res.text()) as T

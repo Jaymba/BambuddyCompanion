@@ -125,10 +125,10 @@ All paths are under the API prefix **`/api/v1`**. Auth is off today; see §9 for
 
 | Purpose | Method & path | Notes |
 |---|---|---|
-| Live stream | `GET /printers/{id}/camera/stream?fps=5` | `multipart/x-mixed-replace` MJPEG; use directly as an `<img src>`. Bambuddy builds the P2S stream from RTSP with ffmpeg. **Measured on my P2S: ~150 KB per frame, so 5 fps ≈ 0.9 MB/s ≈ 3 GB/hour.** Recommendation for Phase 1: open on Snapshot mode (one frame every few seconds) and switch to Live on tap, remembering my choice. |
+| Live stream | `GET /printers/{id}/camera/stream?fps=5` | `multipart/x-mixed-replace` MJPEG; use directly as an `<img src>`. Bambuddy builds the P2S stream from RTSP with ffmpeg; `fps` defaults to 10 and is capped at 30 (5 for A1/P1). **Measured on my P2S: 150–200 KB per frame depending on the scene, so 5 fps ≈ 1 MB/s ≈ 3.6 GB/hour.** Bambuddy runs **one shared stream per printer, at the frame rate of the viewer who started it**, and keeps it for 5 s after the last viewer leaves. To change the frame rate, close the stream and call `/camera/stop` until it no longer answers `skipped: true`, then reopen (measured: a 2 → 10 fps switch delivers 10.3 fps, first frame after ~4 s). |
 | Stop stream | `POST /printers/{id}/camera/stop` | Bambuddy counts viewers and **ignores this while any viewer is still attached**. The stream really ends ~5 s after the last HTTP connection closes. So: first remove the `<img>` (or set `src` to an empty data URI), *then* `navigator.sendBeacon` this endpoint (it accepts POST for that reason). |
 | Camera status | `GET /printers/{id}/camera/status` | Use to verify the stream stopped (Phase 1). |
-| Snapshot | `GET /printers/{id}/camera/snapshot` | Single JPEG; use for a still/fallback and in low-data mode. |
+| Snapshot | `GET /printers/{id}/camera/snapshot` | Single full-quality JPEG, **~235 KB, ~2.5 s to capture** on my P2S (it opens its own RTSP connection; while a live viewer is attached it returns the live frame instead). Bambuddy's camera wall polls it every 8 s. Holds no stream open, so nothing to stop. If Bambuddy's *camera light* setting is on, each capture holds the chamber light on, with a 15 s grace so polling doesn't make it flash. |
 | Plate empty check | `GET /printers/{id}/camera/check-plate` | Vision check vs. a calibrated empty-plate reference. Needs chamber light on and calibration done in Bambuddy. Treat as advisory. |
 
 The service worker must **not** see camera requests at all (Safari can't stream through a service worker; Bambuddy's own SW skips them for the same reason). See §8.
@@ -252,14 +252,14 @@ Bottom tab bar with three tabs: **Printer**, **Queue**, **New**. Design for mult
 ### 7.1 Printer (home)
 
 - Camera on top, 16:9, full width. **Tap to open a full-screen overlay** that fills the viewport and follows the phone's rotation. iPhone Safari has no Fullscreen API for images and no orientation lock, so this is a CSS overlay, not real fullscreen.
-- Live / Snapshot toggle (snapshot refreshes every few seconds) to save data on cellular. Remember the choice; Safari can't tell cellular from Wi-Fi.
+- Live / Snapshot toggle (snapshot refreshes every few seconds) to save data on cellular, and a **frame-rate choice for Live: 2, 5 or 10 fps** (default 5). Show the rough data use per hour under the controls. Remember both choices on the device; Safari can't tell cellular from Wi-Fi. Start in Snapshot until I pick otherwise.
 - Under it: job name + cover thumbnail, progress bar with %, **time left and ETA clock time**, layer X / Y.
 - Temperatures row: nozzle, bed, chamber (current / target).
 - AMS strip: colored chips for each tray with material and remaining %, active tray highlighted.
 - Status chips: door open/closed, chamber light, FarmLoop on/off for the current job, Wi-Fi signal.
 - HMS errors as a dismissible red banner with the error text.
 - Actions: Pause/Resume, Stop (guarded), Chamber light toggle, "Plate is clear" when `awaiting_plate_clear` is true.
-- Idle state: last finished job with its thumbnail (`GET /archives/last-per-printer`), and a "Start next in queue" shortcut if one is pending.
+- Idle state: last finished job with its thumbnail (`GET /archives/last-per-printer`), and what's next in the queue. The "Start next in queue" shortcut is an action, so it comes with Phase 2.
 - Connection indicator (WebSocket live / reconnecting / offline / session expired).
 
 ### 7.2 Queue
@@ -331,7 +331,11 @@ Stop after each phase for me to test on my iPhone.
   4. Session expiry works end to end: I revoke my session in the Cloudflare dashboard, relaunch the home-screen app, see "Session expired", tap sign in, complete Google SSO *inside* the app, and land back in the app connected.
 
 ### Phase 1 — Printer view (read-only)
+
+**Status (Dec 20, 2026):** built. Tested against my Bambuddy through the dev server in a phone-size headless Chrome: snapshot mode opens no stream; live at 2 fps and 10 fps delivers that rate; hiding the app ends the stream at once (`camera/status` → `active: false`) and returning restarts it. Waiting on the iPhone checklist in DEPLOY.md §7, together with Phase 0's.
+
 - Everything in §7.1 except the action buttons.
+- Bottom tab bar in place; Queue and New are placeholders until Phases 2 and 3. Bambuddy's version and the app build moved to an About sheet (ⓘ in the header).
 - **Done when:** the camera and live progress update on my phone over cellular, and the stream stops when I leave the app (confirmed with `GET /printers/{id}/camera/status` or Bambuddy's logs).
 
 ### Phase 2 — Printer actions + Queue

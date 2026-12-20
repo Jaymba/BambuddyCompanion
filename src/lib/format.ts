@@ -48,3 +48,85 @@ export function formatTemp(current: unknown, target: unknown): string {
   const now = `${Math.round(current)}°`
   return typeof target === 'number' && target > 0 ? `${now} / ${Math.round(target)}°` : now
 }
+
+/**
+ * Bambuddy sends some timestamps without a time zone (archives) and some with
+ * `Z` (queue items). Both are UTC. Returns ms since epoch, or null.
+ */
+export function parseServerDate(value: string | null | undefined): number | null {
+  if (!value) return null
+  const hasZone = /(Z|[+-]\d{2}:?\d{2})$/.test(value)
+  const ms = Date.parse(hasZone ? value : `${value}Z`)
+  return Number.isNaN(ms) ? null : ms
+}
+
+/** "3 min ago", "yesterday 4:12 PM", "Dec 14". For finished prints. */
+export function formatWhen(timestamp: number, now = Date.now()): string {
+  const minutes = Math.round((now - timestamp) / 60_000)
+  if (minutes < 1) return 'just now'
+  if (minutes < 60) return `${minutes} min ago`
+  const date = new Date(timestamp)
+  const time = date.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
+  const today = new Date(now)
+  const startOfToday = new Date(today.getFullYear(), today.getMonth(), today.getDate()).getTime()
+  if (timestamp >= startOfToday) return `today ${time}`
+  if (timestamp >= startOfToday - 86_400_000) return `yesterday ${time}`
+  return date.toLocaleDateString([], { month: 'short', day: 'numeric' })
+}
+
+/** "Benchy.gcode.3mf" → "Benchy". */
+export function stripPrintExtension(filename: string): string {
+  return filename.replace(/(\.gcode)?\.3mf$|\.gcode$/i, '')
+}
+
+/** A queue item's display name: its label, else the archive or library file name. */
+export function queueItemName(item: {
+  id: number
+  label?: string | null
+  archive_name?: string | null
+  library_file_name?: string | null
+}): string {
+  return (
+    item.label ||
+    item.archive_name ||
+    (item.library_file_name ? stripPrintExtension(item.library_file_name) : '') ||
+    `Job ${item.id}`
+  )
+}
+
+const ARCHIVE_STATUS_LABELS: Record<string, string> = {
+  completed: 'Finished',
+  failed: 'Failed',
+  cancelled: 'Cancelled',
+  stopped: 'Stopped',
+  printing: 'Printing',
+}
+
+export function formatArchiveStatus(status: string): string {
+  return ARCHIVE_STATUS_LABELS[status] ?? status.charAt(0).toUpperCase() + status.slice(1)
+}
+
+/** Seconds as "38 min" or "1 h 12 min". */
+export function formatSeconds(seconds: number): string {
+  return formatDuration(seconds / 60)
+}
+
+export type WifiStrength = 'excellent' | 'good' | 'fair' | 'weak'
+
+/** Rough bands for a printer's Wi-Fi signal in dBm. */
+export function wifiStrength(dbm: number): WifiStrength {
+  if (dbm >= -55) return 'excellent'
+  if (dbm >= -65) return 'good'
+  if (dbm >= -72) return 'fair'
+  return 'weak'
+}
+
+/** Bytes per second as an hourly figure: "about 80 MB an hour", "about 2.7 GB an hour". */
+export function formatHourlyData(bytesPerSecond: number): string {
+  const perHour = bytesPerSecond * 3600
+  if (perHour >= 1e9) {
+    const gb = perHour / 1e9
+    return `about ${gb >= 10 ? Math.round(gb) : gb.toFixed(1)} GB an hour`
+  }
+  return `about ${Math.max(1, Math.round(perHour / 1e6 / 10) * 10)} MB an hour`
+}

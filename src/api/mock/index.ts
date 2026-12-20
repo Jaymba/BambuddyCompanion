@@ -5,20 +5,39 @@ import { ApiError } from '../errors'
 import type { LiveSocket } from '../socket'
 import type { HttpMethod, Transport } from '../transport'
 import type { PrinterStatus, SocketMessage } from '../types'
-import { mockPrinters, mockStatus, mockVersion } from './fixtures'
+import { mockArchives, mockPrinters, mockQueue, mockStatus, mockVersion } from './fixtures'
 
 const delay = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 
+/** A picture with the time on it, so each snapshot refresh is visible. */
+function mockSnapshot(): Blob {
+  const time = new Date().toLocaleTimeString()
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 90"><rect width="160" height="90" fill="#1b2430"/><text x="80" y="45" fill="#8b98a8" font-family="sans-serif" font-size="9" text-anchor="middle">Mock snapshot</text><text x="80" y="58" fill="#8b98a8" font-family="sans-serif" font-size="7" text-anchor="middle">${time}</text></svg>`
+  return new Blob([svg], { type: 'image/svg+xml' })
+}
+
 export const mockTransport: Transport = {
   async request<T>(method: HttpMethod, path: string): Promise<T> {
-    await delay(150)
+    const id = mockStatus.id
     if (method !== 'GET') {
+      await delay(150)
       console.info(`[mock] ${method} ${path} not sent: mock mode never sends commands.`)
       return { mock: true } as T
     }
+    if (path === `/printers/${id}/camera/snapshot`) {
+      await delay(1500) // A real capture takes about 2.5 s.
+      return mockSnapshot() as T
+    }
+    await delay(150)
     if (path === '/updates/version') return structuredClone(mockVersion) as T
     if (path === '/printers/') return structuredClone(mockPrinters) as T
-    if (path === `/printers/${mockStatus.id}/status`) return structuredClone(mockStatus) as T
+    if (path === `/printers/${id}/status`) return structuredClone(mockStatus) as T
+    if (path === '/queue/') {
+      return structuredClone(
+        mockQueue.filter((item) => item.status === 'pending' || item.status === 'printing'),
+      ) as T
+    }
+    if (path === '/archives/last-per-printer') return structuredClone(mockArchives) as T
     throw new ApiError(404, `[mock] No fixture for GET ${path}`)
   },
 }
@@ -59,6 +78,8 @@ class MockSocket implements LiveSocket {
 
   private tick(): void {
     const s = mockStatus as PrinterStatus & { temperatures: Record<string, number> }
+    reportLive()
+    if (s.state !== 'RUNNING') return // Idle scenarios stay still.
     const progress = Math.min(100, (s.progress ?? 0) + 0.5)
     const totalLayers = s.total_layers ?? 240
     const patch: Partial<PrinterStatus> = {
@@ -72,7 +93,6 @@ class MockSocket implements LiveSocket {
       },
     }
     Object.assign(mockStatus, patch)
-    reportLive()
     const message: SocketMessage = { type: 'printer_status', printer_id: s.id, data: patch }
     this.messageListeners.forEach((listener) => listener(message))
   }

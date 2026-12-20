@@ -28,7 +28,8 @@ npm run dev:mock
 ```
 
 Runs on fixture data with a fake live feed. Nothing is sent to Bambuddy, so no
-printer commands can go out.
+printer commands can go out. Add `?scenario=idle`, `?scenario=plate` or
+`?scenario=offline` to the URL to see the other printer states.
 
 ### Scripts
 
@@ -48,6 +49,7 @@ src/
   api/          REST client, WebSocket client, generated types, mock mode
   live/         WebSocket → query cache wiring
   state/        Connection state (live / offline / session expired)
-  components/   UI
+  lib/          Formatting, stored preferences, AMS tray numbering
+  components/   UI: camera/ and printer/ make up the Printer tab
 nginx/          nginx config template used by the Docker image
 ```

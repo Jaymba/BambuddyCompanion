@@ -82,10 +82,9 @@ No extra tunnel settings are needed for the WebSocket or the camera stream.
 
 Do these on the iPhone, from the home-screen app:
 
-1. **Connected.** The Bambuddy card says _Connected to Bambuddy 1.4.0_ and lists your printer.
+1. **Connected.** Tap ⓘ in the header. The About sheet says _Connected to Bambuddy 1.4.0_ and lists your printer.
 2. **Live.** The header pill says _Live_. While a print runs, the progress and temperatures update on their own every few seconds.
-3. **Camera over cellular.** Turn Wi-Fi off, tap **Test camera**, and the stream plays.
-   Leave the app, then come back: the camera should be off.
+3. **Camera over cellular.** Turn Wi-Fi off, choose **Live** under the camera, and the stream plays.
 4. **Session expiry.**
    1. In Cloudflare, revoke your session: **Zero Trust → My Team → Users →** you **→ Revoke session**,
       or the application's **Revoke existing tokens**.
@@ -95,6 +94,31 @@ Do these on the iPhone, from the home-screen app:
 
 If step 4 gets stuck or bounces you into Safari, note exactly where. That's the
 riskiest part of the project, and it decides how the rest is built.
+
+## 7. Phase 1 checklist (printer view)
+
+On cellular, from the home-screen app:
+
+1. **Snapshot.** The camera starts in **Snapshot** and the picture refreshes every 10 s or so.
+   The label in its corner says how old the picture is.
+2. **Live and frame rate.** Choose **Live**, then try **2**, **5** and **10 fps**. Each switch takes
+   a few seconds, then the video runs at the new rate. Close the app fully and reopen it: it
+   remembers your choice.
+3. **Full screen.** Tap the picture. It fills the screen; turn the phone sideways and it follows.
+   The ✕ closes it.
+4. **Progress.** While a print runs: name and cover, progress bar, time left, finish time and
+   layer update on their own. Temperatures, the AMS trays (the one in use outlined) and the chips
+   (door, light, FarmLoop, Wi-Fi) match the printer.
+5. **Errors.** Open the printer's door during a print: a _front door is open_ banner appears. ✕
+   hides it in the app only.
+6. **Idle.** When nothing is printing: the last print with its picture, and what's next in the queue.
+7. **The stream stops when you leave.** With **Live** on, go to the home screen. On the VM:
+
+   ```sh
+   curl -s http://127.0.0.1:8000/api/v1/printers/1/camera/status
+   ```
+
+   should show `"active":false` within a few seconds. Return to the app and the video starts again.
 
 ## Updating
 

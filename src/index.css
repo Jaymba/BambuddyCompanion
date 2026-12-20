@@ -85,3 +85,18 @@ textarea {
   padding-left: max(env(safe-area-inset-left), 1rem);
   padding-right: max(env(safe-area-inset-right), 1rem);
 }
+
+/* Full-screen overlays: keep content clear of the notch and home indicator. */
+.inset-safe {
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom)
+    env(safe-area-inset-left);
+}
+
+/* Room for the fixed tab bar at the bottom. */
+.pb-tabbar {
+  padding-bottom: calc(5rem + env(safe-area-inset-bottom));
+}
+
+.tabbar-safe {
+  padding-bottom: max(env(safe-area-inset-bottom), 0.25rem);
+}

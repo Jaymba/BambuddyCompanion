@@ -6,7 +6,16 @@ import type { PrinterStatus, SocketMessage } from '../api/types'
 import { getConnection } from '../state/connection'
 import { mergePrinterStatus } from './mergeStatus'
 
-const STATUS_EVENTS = new Set(['print_start', 'print_complete'])
+const PRINT_EVENTS = new Set(['print_start', 'print_complete'])
+
+/** Bambuddy has no queue-changed event (PLAN §5.1); these are the closest signals. */
+function changesQueue(type: string): boolean {
+  return PRINT_EVENTS.has(type) || type.startsWith('queue_item_')
+}
+
+function changesArchives(type: string): boolean {
+  return PRINT_EVENTS.has(type) || type.startsWith('archive_')
+}
 
 /**
  * Runs the WebSocket for as long as the app is visible and feeds it into the
@@ -27,14 +36,24 @@ export function useLiveUpdates(): void {
         const merged = mergePrinterStatus(queryClient.getQueryData<PrinterStatus>(key), patch)
         if (merged) queryClient.setQueryData(key, merged)
         else void queryClient.invalidateQueries({ queryKey: key })
-      } else if (STATUS_EVENTS.has(message.type) && typeof printerId === 'number') {
+        return
+      }
+      if (PRINT_EVENTS.has(message.type) && typeof printerId === 'number') {
         void queryClient.invalidateQueries({ queryKey: queryKeys.printerStatus(printerId) })
+      }
+      if (changesQueue(message.type)) {
+        void queryClient.invalidateQueries({ queryKey: queryKeys.queueAll })
+      }
+      if (changesArchives(message.type)) {
+        void queryClient.invalidateQueries({ queryKey: queryKeys.lastArchives })
       }
     })
 
     // Anything could have changed while disconnected: refresh the snapshots.
     const offOpen = socket.onOpen(() => {
       void queryClient.invalidateQueries({ queryKey: queryKeys.printerStatusAll })
+      void queryClient.invalidateQueries({ queryKey: queryKeys.queueAll })
+      void queryClient.invalidateQueries({ queryKey: queryKeys.lastArchives })
     })
 
     const onVisibilityChange = () => {
