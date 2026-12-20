@@ -1,0 +1,53 @@
+# Bambuddy Go
+
+A mobile-first PWA for checking on and running a Bambu printer from your phone,
+built on a self-hosted [Bambuddy](https://github.com/maziggy/bambuddy) instance.
+See [PLAN.md](PLAN.md) for the design and phases, and [DEPLOY.md](DEPLOY.md) to run it.
+
+## Development
+
+Requires Node 22.12 or newer.
+
+```sh
+npm install
+cp .env.example .env.local   # then set BAMBUDDY_URL to Bambuddy's LAN address
+npm run dev                  # http://localhost:5173, /api proxied to Bambuddy
+```
+
+`.env.local` is ignored by git. It's only used by the dev server and `gen:api`;
+the deployed app reaches Bambuddy through nginx on the same VM.
+
+The dev server also listens on your LAN, so you can open it on your phone at
+`http://<this-pc's-ip>:5173`. The service worker and home-screen install only
+work over HTTPS, so test those on the deployed hostname.
+
+### Mock mode
+
+```sh
+npm run dev:mock
+```
+
+Runs on fixture data with a fake live feed. Nothing is sent to Bambuddy, so no
+printer commands can go out.
+
+### Scripts
+
+| Script                                        | What it does                                                                                  |
+| --------------------------------------------- | --------------------------------------------------------------------------------------------- |
+| `npm run dev` / `dev:mock`                    | Dev server, real or mock                                                                      |
+| `npm run build`                               | Type-check and build to `dist/`                                                               |
+| `npm run lint` / `typecheck` / `format:check` | What CI runs                                                                                  |
+| `npm run format`                              | Format everything with Prettier                                                               |
+| `npm run gen:api`                             | Regenerate `src/api/schema.d.ts` from Bambuddy's OpenAPI schema. Run after updating Bambuddy. |
+| `npm run gen:icons`                           | Re-render the PNG icons from `public/icon.svg`                                                |
+
+## Layout
+
+```
+src/
+  api/          REST client, WebSocket client, generated types, mock mode
+  live/         WebSocket → query cache wiring
+  state/        Connection state (live / offline / session expired)
+  components/   UI
+nginx/          nginx config template used by the Docker image
+```

@@ -1,0 +1,361 @@
+# Bambuddy Go — Build Plan
+
+A mobile-first PWA for checking on and running my Bambu P2S from my phone, built on top of my self-hosted Bambuddy instance. This is a **separate app**, not a change to Bambuddy itself.
+
+> **For Claude Code:** read this whole file before starting. Build in the phases at the bottom, one at a time, and stop at the end of each phase so I can test on my phone. The API notes were checked against Bambuddy commit `e066161` (Dec 17, 2026), most recently on Dec 20, 2026. My instance runs **v1.4.0**. `e066161` is 7 commits past the `v1.4.0` tag, and none of those commits touch the routes, schemas or scheduler used here. Every endpoint below also appears in my instance's API browser (*Settings → API Keys → API Browser*). Before coding against an endpoint, confirm it in Bambuddy's source (`github.com/maziggy/bambuddy`: routes in `backend/app/api/routes/`, schemas in `backend/app/schemas/`) or in my instance's Swagger UI at `/docs`, since Bambuddy changes often.
+
+---
+
+## 1. Goals
+
+1. **Printer view** — live camera, progress, time left, layer, temperatures, AMS slots, door state, errors.
+2. **Queue view** — see what's queued, printing and finished; reorder, start now, cancel; turn FarmLoop on/off per job.
+3. **New print** — pick a file from the Bambuddy library (or upload one from the phone), choose plate, filament slots, quantity and options, and queue it.
+4. **FarmLoop** — easy to switch on, on by default, and set up so a multi-copy job actually loops without stopping for plate confirmation.
+5. Feels like a native app on iPhone: installable to the home screen, fast, thumb-friendly, works in portrait one-handed.
+
+**Non-goals (for now):** replacing Bambuddy's full UI, settings, filament inventory, archives/stats, user management, slicing settings, editing the FarmLoop G-code itself (that stays in Bambuddy's settings).
+
+---
+
+## 2. Current environment
+
+- Bambuddy runs in Docker on an Ubuntu Server VM on my Proxmox host, listening on port `8000`. Its compose file uses **`network_mode: host`**, so it is on the VM's own network stack, not a Docker network.
+- Public access is through a **Cloudflare Tunnel** at `bambuddy.jaystoltzfus.com`, protected by **Cloudflare Access** (email PIN + Google SSO).
+- **Bambuddy's own login is turned off** (auth disabled), so no API keys or stream tokens are needed today.
+- Printer: **Bambu P2S**, 0.4 mm nozzle, with AMS, in LAN-only + Developer Mode. Only printer for now.
+- **FarmLoop Stage 1** (push-off only) via Bambuddy's G-code Injection: *Settings → G-code snippets → P2S → End G-code* (Start G-code left empty).
+- The slicer sidecar is running (port 3001), so Bambuddy can slice STL/3MF. STEP slicing is a separate project in progress on the Bambuddy side.
+
+---
+
+## 3. Architecture
+
+### 3.1 Why its own subdomain
+
+Bambuddy already ships its own PWA with a service worker scoped to `/` on `bambuddy.jaystoltzfus.com`. If this app lived under a path on that domain (e.g. `/go`), Bambuddy's service worker would cache this app's pages and could serve Bambuddy's cached page when offline. So this app gets **its own hostname**, its own service worker, its own home-screen identity.
+
+### 3.2 Layout
+
+```
+iPhone (PWA)
+   │  https://print.jaystoltzfus.com   ← placeholder hostname, confirm with me
+   ▼
+Cloudflare Tunnel  ──(Cloudflare Access app, long session)
+   ▼
+Bambuddy VM : nginx container (host networking, listens on 127.0.0.1:8080)
+   ├── /            → static build of this app (Vite dist/)
+   ├── /signin      → 302 to /  (forces a real trip through Cloudflare Access, see §8)
+   └── /api/        → reverse proxy to Bambuddy at 127.0.0.1:8000/api/
+                       (includes the /api/v1/ws WebSocket and MJPEG camera stream)
+```
+
+From the browser's point of view everything is **one origin**, so:
+- No CORS config in Bambuddy.
+- Cloudflare Access's cookie covers both the app and the API.
+- No API key or tokens while Bambuddy auth is off.
+
+### 3.3 nginx requirements
+
+- Serve `dist/` with SPA fallback (`try_files $uri /index.html`).
+- `index.html`, `sw.js` and `manifest.webmanifest`: `Cache-Control: no-cache`. Hashed assets: long cache, immutable.
+- `location = /signin { return 302 /; }` with `Cache-Control: no-store`.
+- `/api/` → `proxy_pass http://127.0.0.1:8000;`. This only works because the nginx container also uses host networking (§3.4). In a bridge-network container, `127.0.0.1` would be nginx itself.
+- **WebSocket** on `/api/v1/ws`: `proxy_http_version 1.1`, `Upgrade` / `Connection: upgrade` headers, long `proxy_read_timeout` (e.g. 1h).
+- **MJPEG camera** on `/api/v1/printers/*/camera/stream`: `proxy_buffering off`, `proxy_cache off`, long `proxy_read_timeout`. Without buffering off the stream freezes.
+- `client_max_body_size` large enough for 3MF/STL uploads (e.g. 500M).
+
+### 3.4 Deployment
+
+- Own GitHub repo (name: `bambuddy-go` unless I say otherwise).
+- Multi-stage Dockerfile: Node build → `nginx:alpine` serving `dist/` with the config above.
+- `docker-compose.yml` with one service, `restart: unless-stopped`, **`network_mode: host`** (same as Bambuddy), nginx listening on `127.0.0.1:8080`. No `ports:` mapping; Docker ignores it in host mode.
+- Write `DEPLOY.md` covering:
+  - building/pulling on the VM (build from git if the repo is private, unless I set up a GHCR token);
+  - adding the Tunnel public hostname. The target depends on how `cloudflared` runs on the VM (open item §11): `http://localhost:8080` works if it runs on the host or in a host-network container; a bridge-network `cloudflared` container can't reach `127.0.0.1` on the host;
+  - creating the Cloudflare Access application for the new hostname with a long session duration (so the home-screen app isn't bounced to sign in often);
+  - updating.
+
+### 3.5 Local development
+
+- Vite dev server with a proxy for `/api` (including `ws: true`) to Bambuddy **on the LAN** (`http://<vm-ip>:8000`), configured with an env var like `BAMBUDDY_URL`. Going through the Cloudflare hostname in dev won't work because of Access.
+- Provide a **mock mode** (env flag) with fixture data for printer status, queue and library so UI work can happen without the printer. Never send printer commands in mock mode.
+- **API types:** generate them instead of copying by hand. FastAPI publishes Bambuddy's schema at `/openapi.json` (at the root, not under `/api/v1`, so production nginx doesn't expose it). Swagger UI for trying calls by hand is at `$BAMBUDDY_URL/docs`. Add an npm script that runs `openapi-typescript` against `$BAMBUDDY_URL/openapi.json`, commit the output, and record which Bambuddy version it came from.
+
+---
+
+## 4. Tech stack
+
+- **Vite + React + TypeScript** (same as Bambuddy, so its frontend in `frontend/src/` is a useful reference). Bambuddy is on Vite 8; make sure the Vite version picked here works with `vite-plugin-pwa`.
+- **TanStack Query** for REST data (queue, library, printers); WebSocket pushes are merged into the printer-status cache.
+- **Tailwind CSS** for styling. Dark theme by default (printer garage use), with light theme following the system setting.
+- **vite-plugin-pwa** (Workbox) for the manifest and service worker.
+- **dnd-kit** with its touch sensor for queue reordering.
+- **openapi-typescript** for API types (§3.5).
+- **TypeScript 5.9**, not 7: typescript-eslint supports TypeScript below 6.1 and openapi-typescript expects 5.x. (Vite's own starter has moved to TypeScript 7 with oxlint; revisit when typescript-eslint catches up.)
+- Lint with ESLint + Prettier; type-check in CI (GitHub Actions: lint, type-check, build).
+- No backend of our own beyond nginx.
+
+---
+
+## 5. Bambuddy API reference
+
+All paths are under the API prefix **`/api/v1`**. Auth is off today; see §9 for when it gets turned on.
+
+### 5.1 Printers & live status
+
+| Purpose | Method & path | Notes |
+|---|---|---|
+| List printers | `GET /printers/` | Use to find printer IDs. |
+| Printer detail | `GET /printers/{id}` | Includes the printer's own `require_plate_clear` override (`null` = follow the app setting). See §6. |
+| Status snapshot | `GET /printers/{id}/status` | `PrinterStatus`: `connected`, `state`, `subtask_name`, `progress`, `remaining_time` (**minutes**, from MQTT `mc_remaining_time`), `layer_num`, `total_layers`, `temperatures`, `cover_url`, `hms_errors`, `ams`, `vt_tray`, `door_open`, `chamber_light`, `wifi_signal` (dBm), `speed_level`, `print_options`, **`awaiting_plate_clear`**, … |
+| Live updates | WebSocket `/api/v1/ws` | Messages are JSON with `type`. **`printer_status` carries only the fields that changed**: `{type, printer_id, data}`. Merge `data` into the cached snapshot (`{...old, ...data}`), and keep the old `wifi_signal` when the new one is null, as Bambuddy's `frontend/src/hooks/useWebSocket.ts` does. Never replace the cache with `data`. Send `{"type":"ping"}` every ~30 s; the server answers `{"type":"pong"}`. Ignore unknown types. Reconnect with backoff; refetch the snapshot on reconnect and when the app returns to the foreground. |
+| Other WS events | `print_start`, `print_complete`, `queue_item_acked`, `queue_item_failed`, `queue_item_uploading`, `queue_item_upload_progress`, `plate_not_empty`, `plate_check_failed`, `printer_plates_changed`, `library_files_changed` | **There is no queue-changed event.** Use these to trigger refetches (§7.2). |
+| Pause | `POST /printers/{id}/print/pause` | Confirm dialog. |
+| Resume | `POST /printers/{id}/print/resume` | |
+| Stop | `POST /printers/{id}/print/stop` | Confirm dialog, red, hold-to-confirm or two-step. If the current print is a queue item, prefer `POST /queue/{item_id}/stop` so the queue record ends correctly (confirm in Phase 2). |
+| Mark plate cleared | `POST /printers/{id}/clear-plate` | Releases the scheduler's plate-clear gate so the next queued job can start. Returns 400 if the printer isn't waiting; only offer it when `awaiting_plate_clear` is true. |
+| Chamber light | `POST /printers/{id}/chamber-light?on=true\|false` | |
+| Clear HMS errors | `POST /printers/{id}/hms/clear` | Clears on the printer. "Dismiss" in the app should only hide the error locally unless I choose otherwise. |
+| Print cover image | `GET /printers/{id}/cover` | Thumbnail of the current job. |
+| Last finished job | `GET /archives/last-per-printer` | Latest print of every printer (list of archives). Drives the idle state in §7.1. |
+| Bambuddy version | `GET /updates/version` | No login needed. Show in an About sheet; warn if it differs from the version the API types were generated from. |
+
+### 5.2 Camera
+
+| Purpose | Method & path | Notes |
+|---|---|---|
+| Live stream | `GET /printers/{id}/camera/stream?fps=5` | `multipart/x-mixed-replace` MJPEG; use directly as an `<img src>`. Bambuddy builds the P2S stream from RTSP with ffmpeg. **Measured on my P2S: ~150 KB per frame, so 5 fps ≈ 0.9 MB/s ≈ 3 GB/hour.** Recommendation for Phase 1: open on Snapshot mode (one frame every few seconds) and switch to Live on tap, remembering my choice. |
+| Stop stream | `POST /printers/{id}/camera/stop` | Bambuddy counts viewers and **ignores this while any viewer is still attached**. The stream really ends ~5 s after the last HTTP connection closes. So: first remove the `<img>` (or set `src` to an empty data URI), *then* `navigator.sendBeacon` this endpoint (it accepts POST for that reason). |
+| Camera status | `GET /printers/{id}/camera/status` | Use to verify the stream stopped (Phase 1). |
+| Snapshot | `GET /printers/{id}/camera/snapshot` | Single JPEG; use for a still/fallback and in low-data mode. |
+| Plate empty check | `GET /printers/{id}/camera/check-plate` | Vision check vs. a calibrated empty-plate reference. Needs chamber light on and calibration done in Bambuddy. Treat as advisory. |
+
+The service worker must **not** see camera requests at all (Safari can't stream through a service worker; Bambuddy's own SW skips them for the same reason). See §8.
+
+### 5.3 Queue
+
+| Purpose | Method & path | Notes |
+|---|---|---|
+| List | `GET /queue/?status=pending,printing&printer_id=1` | `status` takes several values comma-separated; `printer_id=-1` means unassigned. Sorted by `position` (one order across all printers). Items have `status`: `pending`, `printing`, `completed`, `failed`, `skipped`, `cancelled`, plus `position`, `waiting_reason`, `library_file_name`, `library_file_thumbnail`, `archive_name`, `archive_thumbnail`, `print_time_seconds`, `filament_type`, `filament_color`, `filament_used_grams`, `gcode_injection`, `clears_plate`, `manual_start`, `batch_id`, `batch_name`, `error_message`. |
+| Create | `POST /queue/` | See §5.5. |
+| Update | `PATCH /queue/{item_id}` | e.g. `{ "gcode_injection": true, "clears_plate": true }`. |
+| Reorder | `POST /queue/reorder` | Body: `{"items": [{"id": 12, "position": 1}, …]}`. Only `pending` items move. Positions are **one order across all printers**, so compute them from the full list, not one printer's slice. |
+| Start now | `POST /queue/{item_id}/start-now` | |
+| Cancel (pending) | `POST /queue/{item_id}/cancel` | |
+| Stop (printing) | `POST /queue/{item_id}/stop` | |
+| Delete | `DELETE /queue/{item_id}` | |
+| History | `GET /queue/history` | For the "Done" tab. Paginated: returns `items` plus a total. Params: `printer_id`, `status` (one of completed/failed/skipped/cancelled), `sort_by` (`date`/`name`/`printer`), `reverse`, `limit` (default 50), `offset`. |
+| Batches | `GET /queue/batches`, `GET /queue/batches/{id}` | Quantity > 1 creates a batch; show batches as a group with "3 of 10". |
+| Resume after failure | `POST /queue/printer/{printer_id}/resume` | Clears the "require previous success" gate. |
+
+### 5.4 Library
+
+| Purpose | Method & path | Notes |
+|---|---|---|
+| Folders | `GET /library/folders` | Tree. |
+| Files | `GET /library/files` | **No search, sort or "recent" params.** Filters: `folder_id`, `recursive`, `include_root`, `tag_ids`, `project_id`. For Recent and Search, fetch once with `recursive=true` and sort/filter in the app by `created_at` or `print_count`. Each file has `filename`, `print_name`, `thumbnail_path`, `print_time_seconds`, `filament_used_grams`, `sliced_for_model`, `clears_plate`, `created_at`, `print_count`. |
+| File detail | `GET /library/files/{id}` | |
+| Thumbnail | `GET /library/files/{id}/thumbnail` | |
+| Plates | `GET /library/files/{id}/plates` | Multi-plate 3MF. |
+| Plate thumbnail | `GET /library/files/{id}/plate-thumbnail/{plate_index}` | |
+| Filament needs | `GET /library/files/{id}/filament-requirements?plate_id=…` | Drives the AMS slot mapping step. |
+| Upload | `POST /library/files?folder_id=…&clears_plate=…` | `multipart/form-data`, field `file`. |
+| Slice (Phase 4) | `POST /library/files/{id}/slice` | Returns 202 with a `job_id`. Takes a `SliceRequest` body (`backend/app/schemas/slicer.py`): printer, process and filament presets (by id or `PresetRef`), `plate`, `export_3mf`, `use_embedded_settings`, `auto_orient`, `auto_arrange`, … |
+| Slicer presets (Phase 4) | `GET /slicer/presets`, `GET /slicer/printer-models`, `GET /slicer/loaded-spools` | Feed the preset step (§7.3). `loaded-spools` can pre-select filament presets from what's in the AMS. |
+| Slice job | `GET /slice-jobs/{job_id}` | `status`, `progress`, and `result` when completed (holds the new library file id) or `error_detail` when failed. Jobs live only in memory: a 404 means the job expired (e.g. Bambuddy restarted). |
+
+Note: `POST /library/files/{id}/print` is **gone (410)**. Always create a queue item instead.
+
+### 5.5 Creating a print (POST /queue/)
+
+Key fields of `PrintQueueItemCreate` (see `backend/app/schemas/print_queue.py`):
+
+```jsonc
+{
+  "library_file_id": 123,        // or archive_id for reprints
+  "printer_id": 1,
+  "plate_id": 1,                 // 1-indexed; null = plate 1
+  "ams_mapping": [0, -1, 2],     // position = filament slot-1, value = global tray ID, -1 = unused
+  "quantity": 5,                 // >1 creates a batch
+  "gcode_injection": true,       // FarmLoop end G-code gets injected at dispatch
+  "clears_plate": true,          // job clears its own plate → no "confirm plate cleared" wait (see §6)
+  "manual_start": false,
+  "insert_at_top": false,
+  "require_previous_success": true, // schema default is false; this app sends true for FarmLoop jobs
+  "bed_levelling": "auto",       // "auto" | "on" | "off"
+  "flow_cali": "auto",
+  "vibration_cali": true,
+  "timelapse": false,
+  "use_ams": true,
+  "label": null
+}
+```
+
+**Global tray IDs** (from Bambuddy's `frontend/src/utils/trayIds.ts`): AMS / AMS 2 Pro slot = `ams_id * 4 + slot`; AMS-HT = its `ams_id` (128–135); external spool = 254 (or 255). Reuse that file's logic rather than writing a new one.
+
+`clears_plate: null` means "take it from the library file". Always send an explicit `true`/`false` from this app.
+
+### 5.6 Webhook endpoints (not for this app; for iOS Shortcuts in Phase 4)
+
+Bambuddy also has a small webhook API (*Settings → API Keys → Webhook Endpoints*):
+
+| Purpose | Method & path |
+|---|---|
+| Add to queue | `POST /webhook/queue/add` |
+| Start next queued job | `POST /webhook/printer/{id}/start` |
+| Stop print | `POST /webhook/printer/{id}/stop` |
+| Cancel print | `POST /webhook/printer/{id}/cancel` |
+| Printer status | `GET /webhook/printer/{id}/status` |
+| Queue status | `GET /webhook/queue` |
+
+- These **always require an API key** in `X-API-Key`, even with Bambuddy's login off. No key exists yet.
+- `queue/add` only takes an `archive_id` (a reprint) plus `printer_id`, `scheduled_time`, `require_previous_success` and `auto_off_after`. It can't queue library files or set `gcode_injection`/`clears_plate`, so it can't create FarmLoop jobs.
+- **The app uses the full API in §5.1–5.5, not these.**
+- They fit iOS Shortcuts well, e.g. "What's my printer doing?" → `GET /webhook/printer/{id}/status`, which includes `remaining_seconds`.
+- A Shortcut going through the public hostname is stopped by Cloudflare Access. It needs an Access **service token**, sent as `CF-Access-Client-Id` and `CF-Access-Client-Secret` headers, plus a Service Auth policy. Otherwise the Shortcut only works on home Wi-Fi against the LAN address.
+
+---
+
+## 6. FarmLoop behavior (important)
+
+How it works in Bambuddy today (checked in `backend/app/main.py` `_finishing_job_clears_plate` / `_job_skips_plate_confirmation` and `services/print_scheduler.py` `finish_needs_plate_confirmation`):
+
+- The queue item's **`gcode_injection`** flag decides whether the P2S's start/end snippets from Bambuddy's settings get injected into the 3MF when the job is sent.
+- After every finished print, Bambuddy raises a "waiting for plate clear" gate (`awaiting_plate_clear`). Whether the scheduler **honours** that gate depends on:
+  1. **The printer's own setting** (`require_plate_clear` on the printer). If it is set to on *or* off, it decides on its own and **the job's `clears_plate` is ignored**.
+  2. Otherwise **the app setting** `require_plate_clear` (default **off**). If it is off, the scheduler never waits, FarmLoop or not.
+  3. If the app setting is on and the printer follows it, a job with `clears_plate: true` lifts the gate, **but only when the print completed successfully** and Bambuddy can positively match the finishing job (exactly one `printing` queue item on that printer, whose name matches what the printer reports). A failed or cancelled copy keeps the gate up, so the loop pauses.
+- `gcode_injection` alone does **not** skip the wait.
+
+**Required Bambuddy configuration (I'll set this):** app setting *require plate clear* **on**, and the P2S's own plate-clear setting on **follow app setting**. Then FarmLoop jobs loop on their own and everything else waits for "Plate is clear". With the app setting off, a non-FarmLoop job would be followed straight away by the next job, printing onto an occupied plate.
+
+So in this app:
+1. **FarmLoop switch** (on by default for the P2S) sets **both** `gcode_injection: true` and `clears_plate: true`. Turning it off sets both to false. FarmLoop jobs also send `require_previous_success: true` as a second safeguard.
+2. Show a FarmLoop badge on queue items that have it.
+3. The FarmLoop switch is also available on existing pending queue items (PATCH both fields).
+4. On the printer view, when `awaiting_plate_clear` is true, show a big **"Plate is clear — start next"** button (`POST /printers/{id}/clear-plate`), optionally preceded by the camera plate check.
+5. Remember my last FarmLoop choice per printer in `localStorage` (wrapped in try/catch).
+6. Warnings on the FarmLoop switch, read from `GET /api/v1/settings/` and `GET /printers/{id}`:
+   - **No end G-code** for the printer's model: `gcode_snippets` is a JSON *string* shaped `{"P2S": {"start_gcode": "...", "end_gcode": "..."}}`. Show "No FarmLoop G-code set for P2S in Bambuddy".
+   - **App setting `require_plate_clear` off:** "Bambuddy won't wait for plate clearing on any job."
+   - **Printer override set** (not null): "This printer's own plate-clear setting overrides FarmLoop."
+
+**Verify during Phase 3 testing:** run a 2-copy FarmLoop job and confirm the second copy starts on its own after the push-off. If it doesn't, check the three settings above and report back before changing anything.
+
+---
+
+## 7. Screens
+
+Bottom tab bar with three tabs: **Printer**, **Queue**, **New**. Design for multiple printers (a compact printer switcher in the header that hides itself when there's only one), even though only the P2S exists today.
+
+### 7.1 Printer (home)
+
+- Camera on top, 16:9, full width. **Tap to open a full-screen overlay** that fills the viewport and follows the phone's rotation. iPhone Safari has no Fullscreen API for images and no orientation lock, so this is a CSS overlay, not real fullscreen.
+- Live / Snapshot toggle (snapshot refreshes every few seconds) to save data on cellular. Remember the choice; Safari can't tell cellular from Wi-Fi.
+- Under it: job name + cover thumbnail, progress bar with %, **time left and ETA clock time**, layer X / Y.
+- Temperatures row: nozzle, bed, chamber (current / target).
+- AMS strip: colored chips for each tray with material and remaining %, active tray highlighted.
+- Status chips: door open/closed, chamber light, FarmLoop on/off for the current job, Wi-Fi signal.
+- HMS errors as a dismissible red banner with the error text.
+- Actions: Pause/Resume, Stop (guarded), Chamber light toggle, "Plate is clear" when `awaiting_plate_clear` is true.
+- Idle state: last finished job with its thumbnail (`GET /archives/last-per-printer`), and a "Start next in queue" shortcut if one is pending.
+- Connection indicator (WebSocket live / reconnecting / offline / session expired).
+
+### 7.2 Queue
+
+- Segmented control: **Up next** (pending + printing) / **Done** (history).
+- Cards: thumbnail, name, est. time, filament color dot + type, FarmLoop badge, batch progress ("3 of 10"), `waiting_reason` when present.
+- Drag handle to reorder (long-press to drag; dnd-kit touch sensor with a delay; `-webkit-touch-callout: none` and `user-select: none` on cards).
+- Overflow menu: Start now, FarmLoop on/off, Cancel, Delete. (No swipe actions in v1; swipe and drag on the same card fight each other.)
+- Freshness: poll every 5–10 s while the tab is visible, and refetch on `print_start`, `print_complete` and `queue_item_*` WebSocket events. No pull-to-refresh (home-screen apps don't have one built in); a refresh button in the header is enough.
+
+### 7.3 New print (step-by-step sheet)
+
+1. **Pick file** — Recent files first (sorted in the app, §5.4), then folder browsing, with thumbnails and search. "Upload from phone" button.
+   - **Phase 3 accepts sliced `.3mf` only.** STL and unsliced 3MF uploads go into the library but are shown as "needs slicing" until Phase 4. `.step/.stp` once Bambuddy supports slicing them.
+2. **Plate** — only if the 3MF has more than one plate; show plate thumbnails.
+3. **Filament** — from `filament-requirements`, show each required filament and auto-match to loaded AMS trays by type + color, using global tray IDs (§5.5). Let me change a match by tapping. Warn on mismatches.
+4. **Options** — Quantity stepper, **FarmLoop switch (default on)**, Start: "When printer is free" / "Top of queue" / "Hold (manual start)". Collapsed "Advanced": bed leveling, flow calibration, timelapse, require previous success.
+5. **Review & Queue** — summary card, one big button. After success, jump to the Queue tab with the new item highlighted.
+
+**Phase 4 slicing step:** if the file needs slicing, add a **preset step** (printer, process and filament presets, or use the file's embedded settings), start the slice job, show progress from `GET /slice-jobs/{job_id}`, then continue to step 2 with the sliced result.
+
+---
+
+## 8. PWA & mobile details
+
+- Manifest: name "Bambuddy Go", short name "Print", `display: standalone`, `start_url: "/"`, `scope: "/"`, unique `id`, dark theme/background colors, maskable icons + `apple-touch-icon`. **No `orientation`** (a portrait lock would block the landscape camera view). Generate an original simple icon (not Bambu's or Bambuddy's logo).
+- iOS: status-bar style, safe-area insets (`env(safe-area-inset-*)`), no 300ms tap delay issues, inputs at ≥16px to avoid zoom. (`apple-mobile-web-app-capable` is legacy; the manifest is what iOS uses now, but the meta tag is harmless.)
+- **Service worker:** precache the app shell only. **Register no runtime routes for `/api/`**: requests that match no route never go through the service worker, which keeps camera streaming working in Safari and ensures printer data is never served from cache. (A Workbox `NetworkOnly` route would still pass requests through the service worker.) Add `/signin` and `/api/` to `navigateFallbackDenylist`.
+- Offline: show a clear "Can't reach Bambuddy" state rather than stale data; keep last-known status visibly marked as stale with a timestamp.
+- Handle `visibilitychange` / `pagehide`: on hide, tear down the camera `<img>` and beacon `/camera/stop` (§5.2), and pause WebSocket reconnect attempts; on show, reconnect and refetch.
+- Touch targets ≥44px, one-handed reach for primary actions, haptics-free (not available in iOS PWAs).
+- **Cloudflare Access session expiry:**
+  - With an expired session, Access redirects API calls to its login domain. A normal `fetch` follows that redirect, fails CORS and throws a `TypeError`, which looks exactly like being offline. So the API client sends every request with **`redirect: "manual"`** and treats `response.type === "opaqueredirect"` as **session expired**. Also treat an HTML response where JSON was expected the same way.
+  - The WebSocket can't see the redirect. When it fails to connect, make one REST call to tell "offline" from "session expired".
+  - On session expired, show "Session expired — tap to sign in again". The button navigates to **`/signin`**, not `location.reload()`. A reload would be answered by the service worker's cached app shell and never reach Cloudflare. `/signin` is excluded from the service worker, so the request goes through Access (login), then nginx redirects back to `/`.
+  - Home-screen apps on iOS keep their own cookies, separate from Safari. Phase 0 must prove the sign-in round trip works inside the installed app (see §10).
+
+---
+
+## 9. Security notes
+
+- The app has no secrets in it. Protection comes from Cloudflare Access in front of the whole hostname.
+- On the LAN, Bambuddy itself is open: it listens on the VM's port 8000 with its login off, so anyone on my network has full control. Cloudflare Access only protects the internet path. Acceptable at home; noted so it's a conscious choice.
+- With Bambuddy's login off, `GET /printers/` includes each printer's LAN **`access_code`**. It reaches the phone (behind Access) because the app needs that list. The app must never display, log or persist it, and mock fixtures must not contain a real one.
+- If I turn on Bambuddy's own login later, the app will need:
+  - An API key sent as `X-API-Key` (or `Authorization: Bearer bb_…`), injected by **nginx** from an env var, not stored in the frontend. The key needs `printers:clear_plate` for FarmLoop, since turning on `clears_plate` requires it.
+  - A camera stream token from `POST /printers/camera/stream-token` (60-minute token, appended as `?token=`).
+  - A WebSocket token from `POST /auth/ws-token` (appended as `?token=`; the server closes with code 4401 when it's missing or expired).
+  Design the API client so adding these later is a small change, but don't build it now.
+
+---
+
+## 10. Phases
+
+Stop after each phase for me to test on my iPhone.
+
+### Phase 0 — Scaffold, deploy pipeline, and the risky plumbing
+
+**Status (Dec 20, 2026):** built. Lint, type-check and build pass, and the dev proxy was tested against my Bambuddy (REST, WebSocket, MJPEG, `/signin`). Waiting on deployment and the iPhone checklist in DEPLOY.md §6. The Docker image hasn't been test-built yet.
+
+- Repo, Vite + React + TS + Tailwind, ESLint/Prettier, GitHub Actions (lint, type-check, build).
+- Dockerfile + nginx config (host networking) + compose, `DEPLOY.md`.
+- Dev proxy + mock mode with fixtures; generated API types (§3.5).
+- Typed API client (with `redirect: "manual"` and session-expiry detection) + WebSocket client with reconnect and partial-update merging.
+- **Done when**, on my iPhone, from the new hostname:
+  1. The placeholder page installs to the home screen and shows "Connected to Bambuddy" with the printer's name from `GET /printers/`.
+  2. The WebSocket indicator shows "live" through the Tunnel.
+  3. A camera stream plays over **cellular** through the Tunnel and nginx.
+  4. Session expiry works end to end: I revoke my session in the Cloudflare dashboard, relaunch the home-screen app, see "Session expired", tap sign in, complete Google SSO *inside* the app, and land back in the app connected.
+
+### Phase 1 — Printer view (read-only)
+- Everything in §7.1 except the action buttons.
+- **Done when:** the camera and live progress update on my phone over cellular, and the stream stops when I leave the app (confirmed with `GET /printers/{id}/camera/status` or Bambuddy's logs).
+
+### Phase 2 — Printer actions + Queue
+- Pause/Resume/Stop, chamber light, plate-clear button.
+- Queue tab per §7.2, including FarmLoop toggle on pending items and reorder.
+- **Done when:** I can reorder, start now, cancel, and flip FarmLoop on a queued item from my phone.
+
+### Phase 3 — New print + FarmLoop loop
+- §7.3 flow from the library and phone upload (sliced `.3mf` only), AMS mapping, quantity/batches.
+- FarmLoop defaults, both-flags behavior and setting warnings from §6.
+- **Done when:** I can queue a 2-copy FarmLoop job from my phone and both copies print with the plate pushed off in between, no manual confirmation.
+
+### Phase 4 — Polish
+- Slicing flow for STL and unsliced 3MF (and STEP when Bambuddy supports it), including the preset step (§7.3).
+- Camera plate check before starting a FarmLoop job.
+- **Notifications:** use Bambuddy's built-in providers instead of building Web Push, which would need a server with signing keys (VAPID) and contradicts "no backend beyond nginx". Bambuddy supports ntfy, Pushover, Bark, Telegram, Gotify and others, plus **Notify!**, an iOS app with Live Activities and Lock Screen widgets. Recommend one and document the setup; note that iOS opens notification links in Safari, not in the home-screen app.
+- iOS Shortcut ideas (e.g. "What's my printer doing?"): research only. Start from the webhook endpoints in §5.6 and the Cloudflare service-token requirement noted there.
+
+---
+
+## 11. Open items to confirm with me
+
+- Final hostname (placeholder: `print.jaystoltzfus.com`).
+- Repo name, and whether it's public or private (decides whether the VM pulls an image from GHCR, which needs a token for a private repo, or builds from git).
+- How `cloudflared` runs on the VM: on the host, in a host-network container, or in a bridge-network container (decides the Tunnel target, §3.4).
+- Bambuddy's app setting "require plate clear": currently on or off? (Needs to be **on**, §6.)
+- The P2S's own plate-clear setting: is it "follow app setting"? (Needs to be, §6.)

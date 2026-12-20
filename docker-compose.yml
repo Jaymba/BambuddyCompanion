@@ -1,0 +1,14 @@
+services:
+  bambuddy-go:
+    build: .
+    image: bambuddy-go:latest
+    container_name: bambuddy-go
+    # Same as Bambuddy's own compose file: share the VM's network so nginx can
+    # reach Bambuddy at 127.0.0.1:8000. Docker ignores `ports:` in this mode.
+    network_mode: host
+    environment:
+      # Where nginx listens. Keep 127.0.0.1 unless cloudflared can't reach it
+      # (see "Tunnel target" in DEPLOY.md).
+      LISTEN: 127.0.0.1:8080
+      BAMBUDDY_UPSTREAM: http://127.0.0.1:8000
+    restart: unless-stopped

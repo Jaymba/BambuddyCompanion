@@ -1,0 +1,114 @@
+# Bambuddy Go: serves the app and proxies /api/ to Bambuddy on the same host.
+# ${LISTEN} and ${BAMBUDDY_UPSTREAM} come from the container environment
+# (see docker-compose.yml). Everything else here is plain nginx.
+
+map $http_upgrade $connection_upgrade {
+    default upgrade;
+    ''      close;
+}
+
+# Cloudflare Tunnel sets X-Forwarded-Proto: https. Fall back to our own scheme on the LAN.
+map $http_x_forwarded_proto $forwarded_proto {
+    default $http_x_forwarded_proto;
+    ''      $scheme;
+}
+
+server {
+    listen ${LISTEN};
+    server_name _;
+    root /usr/share/nginx/html;
+
+    # Behind the tunnel nginx sees plain http on its own port, so absolute
+    # redirects would point at the wrong scheme and port. Keep them relative.
+    absolute_redirect off;
+    server_tokens off;
+    client_max_body_size 500m;
+
+    gzip on;
+    gzip_types text/css application/javascript application/json application/manifest+json image/svg+xml;
+
+    location = /healthz {
+        access_log off;
+        default_type text/plain;
+        return 200 "ok\n";
+    }
+
+    # Forces a real round trip through Cloudflare Access. The service worker
+    # never answers this path, so it can't be served from cache (PLAN §8).
+    location = /signin {
+        add_header Cache-Control "no-store" always;
+        return 302 /;
+    }
+
+    # ---- App ----
+
+    # Hashed build output never changes.
+    location /assets/ {
+        add_header Cache-Control "public, max-age=31536000, immutable";
+        try_files $uri =404;
+    }
+
+    # Always revalidated so new versions reach the phone.
+    location = /index.html {
+        add_header Cache-Control "no-cache";
+    }
+    location = /sw.js {
+        add_header Cache-Control "no-cache";
+    }
+    location = /registerSW.js {
+        add_header Cache-Control "no-cache";
+    }
+    location = /manifest.webmanifest {
+        default_type application/manifest+json;
+        add_header Cache-Control "no-cache";
+    }
+
+    # Single-page app: unknown paths get the app shell.
+    location / {
+        try_files $uri /index.html;
+    }
+
+    # ---- Bambuddy ----
+
+    # Live updates. Long timeouts so idle sockets aren't cut off.
+    location = /api/v1/ws {
+        proxy_pass ${BAMBUDDY_UPSTREAM};
+        proxy_http_version 1.1;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection $connection_upgrade;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $forwarded_proto;
+        proxy_read_timeout 1h;
+        proxy_send_timeout 1h;
+    }
+
+    # MJPEG camera. Without buffering off, the stream freezes.
+    location ~ ^/api/v1/printers/[^/]+/camera/stream$ {
+        proxy_pass ${BAMBUDDY_UPSTREAM};
+        proxy_http_version 1.1;
+        proxy_set_header Connection "";
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $forwarded_proto;
+        proxy_buffering off;
+        proxy_cache off;
+        proxy_read_timeout 1h;
+    }
+
+    # Everything else: REST, thumbnails, snapshots, uploads.
+    location /api/ {
+        proxy_pass ${BAMBUDDY_UPSTREAM};
+        proxy_http_version 1.1;
+        proxy_set_header Connection "";
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $forwarded_proto;
+        # Stream large 3MF/STL uploads straight through instead of spooling them.
+        proxy_request_buffering off;
+        proxy_read_timeout 300s;
+    }
+}
