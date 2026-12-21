@@ -173,6 +173,19 @@ These send real commands to the printer. Try them with a short test print.
 4. **Notifications.** Set up Notify! as in [NOTIFICATIONS.md](NOTIFICATIONS.md); a
    Live Activity should appear on the Lock Screen with the next print.
 
+## 11. Library tab checklist
+
+1. **Browse.** **Library** shows your folders, then the top-level files. Open a
+   folder; the breadcrumb at the top takes you back.
+2. **Details.** Tap a file: its time, filament, print history and, for a
+   multi-plate file, its plates.
+3. **Print from here.** **Print…** opens **New** with the file already chosen.
+4. **Tidy up.** Rename a file, move it to another folder, and delete one you
+   don't need. Deleted files go to Bambuddy's trash: check they're there in
+   Bambuddy's library.
+5. **Upload into a folder.** Open a folder, **Upload from phone**: the file
+   lands in that folder.
+
 ## Updating
 
 ```sh

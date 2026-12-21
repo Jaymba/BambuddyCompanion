@@ -53,6 +53,6 @@ src/
   live/         WebSocket → query cache wiring
   state/        Connection state (live / offline / session expired)
   lib/          Formatting, stored preferences, AMS trays, filament matching, queue logic
-  components/   UI by tab: printer/ + camera/, queue/, newprint/; shared bits in ui/
+  components/   UI by tab: printer/ + camera/, queue/, library/, newprint/; shared bits in ui/
 nginx/          nginx config template used by the Docker image
 ```

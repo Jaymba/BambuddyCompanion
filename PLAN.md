@@ -155,9 +155,13 @@ The service worker must **not** see camera requests at all (Safari can't stream 
 
 | Purpose | Method & path | Notes |
 |---|---|---|
-| Folders | `GET /library/folders` | Tree. |
+| Folders | `GET /library/folders` | Tree, with `file_count` per folder. |
+| New folder | `POST /library/folders` | `{name, parent_id}`. |
 | Files | `GET /library/files` | **No search, sort or "recent" params.** Filters: `folder_id`, `recursive`, `include_root`, `tag_ids`, `project_id`. For Recent and Search, fetch once with **`include_root=false` and no `folder_id`**, which returns every file in every folder (`recursive=true` only works together with a `folder_id`; checked on 1.4.0), and sort/filter in the app by `created_at` or `print_count`. A file is printable when `file_type` is `gcode.3mf` (or `gcode`); `3mf`, `stl` and `step` need slicing. `folder_name` comes back null, so names come from `GET /library/folders`. Each file has `filename`, `print_name`, `thumbnail_path`, `print_time_seconds`, `filament_used_grams`, `sliced_for_model`, `clears_plate`, `created_at`, `print_count`. |
-| File detail | `GET /library/files/{id}` | |
+| File detail | `GET /library/files/{id}` | Adds `notes`, `last_printed_at`, `photos` to the list entry. |
+| Rename | `PUT /library/files/{id}` | `{filename}` (the app keeps the extension). Same body also takes `folder_id`, `notes`, `clears_plate`. |
+| Move | `POST /library/files/move` | `{file_ids, folder_id}`; `null` is the top level. |
+| Delete | `DELETE /library/files/{id}` | **Moves the file to Bambuddy's trash** (soft delete, restorable until the trash is swept). A file in an external folder skips the trash: Bambuddy drops its record and the file stays on disk. |
 | Thumbnail | `GET /library/files/{id}/thumbnail` | |
 | Plates | `GET /library/files/{id}/plates` | Multi-plate 3MF. |
 | Plate thumbnail | `GET /library/files/{id}/plate-thumbnail/{plate_index}` | |
@@ -255,7 +259,7 @@ So in this app:
 
 ## 7. Screens
 
-Bottom tab bar with three tabs: **Printer**, **Queue**, **New**. Design for multiple printers (a compact printer switcher in the header that hides itself when there's only one), even though only the P2S exists today.
+Bottom tab bar: **Printer**, **Queue**, **Library**, **New** (Library added Dec 20, 2026; §7.4). Design for multiple printers (a compact printer switcher in the header that hides itself when there's only one), even though only the P2S exists today.
 
 ### 7.1 Printer (home)
 
@@ -292,6 +296,16 @@ Bottom tab bar with three tabs: **Printer**, **Queue**, **New**. Design for mult
 **Phase 4 slicing step:** if the file needs slicing, add a **preset step** (printer, process and filament presets, or use the file's embedded settings), start the slice job, show progress from `GET /slice-jobs/{job_id}`, then continue to step 2 with the sliced result.
 
 ---
+
+### 7.4 Library
+
+Added on request after Phase 4: Bambuddy's file library on the phone.
+
+- Folders as a list with a breadcrumb (Library › MakerWorld › …), sub-folders first, then the folder's files. Search covers every folder and names each hit's folder. Sort: Recent, Most printed, Name.
+- **Upload from phone** puts the file in the folder you're in; **New folder** makes one there.
+- Tapping a file opens its details: kind (sliced for which printer, needs slicing, STEP), print time, filament, how often and when it was last printed, when it was added, folder, size, notes, the filaments by slot and the plates.
+- Actions: **Print…** opens the New tab with the file chosen (an unsliced one goes to the slice step), **Rename** (extension kept), **Move**, **Delete** (to Bambuddy's trash, says so).
+- The New tab's file picker and upload are the same components.
 
 ## 8. PWA & mobile details
 
@@ -379,6 +393,12 @@ How the slice step picks presets (ported from Bambuddy's `slicePresetPicker.ts`,
 - Camera plate check before starting a FarmLoop job.
 - **Notifications:** use Bambuddy's built-in providers instead of building Web Push, which would need a server with signing keys (VAPID) and contradicts "no backend beyond nginx". Bambuddy supports ntfy, Pushover, Bark, Telegram, Gotify and others, plus **Notify!**, an iOS app with Live Activities and Lock Screen widgets. Recommend one and document the setup; note that iOS opens notification links in Safari, not in the home-screen app.
 - iOS Shortcut ideas (e.g. "What's my printer doing?"): research only. Start from the webhook endpoints in §5.6 and the Cloudflare service-token requirement noted there.
+
+---
+
+### Library tab (after Phase 4)
+
+**Status (Dec 20, 2026):** built (§7.4). In mock mode (18 checks): folders and breadcrumb, an empty folder, search across folders, details with plates and filaments, Print… into the New tab, rename, move, delete, upload into a folder, new folder. Phases 2–4 walkthroughs still pass (54 checks). Against my Bambuddy, read-only: the top level (MakerWorld, 8 files, plus 7 files), the MakerWorld folder and a file's details (PETG 13 g + TPU 3 g) are right. Waiting on DEPLOY.md §11.
 
 ---
 
