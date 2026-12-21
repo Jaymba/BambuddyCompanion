@@ -5,6 +5,10 @@ Shortcut, or Siri ("Hey Siri, what's my printer doing?"), could talk to
 Bambuddy from anywhere. Checked against Bambuddy's `api/routes/webhook.py`
 (Dec 2026) and Cloudflare's service-token docs.
 
+In the examples, replace `print.example.com` with your Bambuddy Go hostname,
+`bambuddy.example.com` with Bambuddy's, and `<printer-id>` with your printer's
+ID (the `id` for it in `GET /api/v1/printers/`).
+
 ## Why not reuse the app's sign-in
 
 The home-screen app gets through Cloudflare Access with a cookie that only it
@@ -21,10 +25,10 @@ All under `/api/v1/webhook`, with the key in an `X-API-Key` header.
 
 | Shortcut idea               | Request                             | Key permission        |
 | --------------------------- | ----------------------------------- | --------------------- |
-| What's my printer doing?    | `GET /printer/1/status`             | `can_read_status`     |
+| What's my printer doing?    | `GET /printer/<printer-id>/status`  | `can_read_status`     |
 | What's in the queue?        | `GET /queue`                        | `can_read_status`     |
-| Start the next held job     | `POST /printer/1/start`             | `can_control_printer` |
-| Stop the print              | `POST /printer/1/stop`              | `can_control_printer` |
+| Start the next held job     | `POST /printer/<printer-id>/start`  | `can_control_printer` |
+| Stop the print              | `POST /printer/<printer-id>/stop`   | `can_control_printer` |
 | Print an archived job again | `POST /queue/add` with `archive_id` | `can_queue`           |
 
 - **`start`** releases the next _held_ (manual-start) job, the same as Start in
@@ -45,14 +49,14 @@ All under `/api/v1/webhook`, with the key in an `X-API-Key` header.
 3. **Let it through Access.** Add a policy to the Access application of the
    hostname the Shortcut will call: action **Service Auth**, include **Service
    Token** → your token. Without the Service Auth action, Access still asks for a
-   sign-in. Either hostname works: `print.jaystoltzfus.com` passes `/api/` on to
-   Bambuddy, the same as `bambuddy.jaystoltzfus.com`.
+   sign-in. Either hostname works: `print.example.com` passes `/api/` on to
+   Bambuddy, the same as `bambuddy.example.com`.
 
 ## Example: "What's my printer doing?"
 
 In the Shortcuts app:
 
-1. **Get Contents of URL**: `https://print.jaystoltzfus.com/api/v1/webhook/printer/1/status`,
+1. **Get Contents of URL**: `https://print.example.com/api/v1/webhook/printer/<printer-id>/status`,
    method GET, headers:
    - `CF-Access-Client-Id`: the token's Client ID
    - `CF-Access-Client-Secret`: the token's Client Secret

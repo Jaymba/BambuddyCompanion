@@ -30,7 +30,9 @@ export const mockTransport: Transport = {
     const id = mockStatus.id
     if (method !== 'GET') {
       await delay(300)
-      console.info(`[mock] ${method} ${path}: applied to the fixtures, nothing sent.`)
+      console.info(
+        `[mock] ${method} ${path} ${JSON.stringify(options?.body ?? {})}: applied to the fixtures, nothing sent.`,
+      )
       const result = handleMockCommand(method, path, options)
       if (result === undefined) throw new ApiError(404, `[mock] No handler for ${method} ${path}`)
       return structuredClone(result) as T

@@ -333,6 +333,7 @@ export async function mockUpload(
               objects: [name],
               print_time_seconds: 1800,
               filament_used_grams: 10,
+              bed_type: null,
             },
           ]
         : [],
@@ -413,6 +414,7 @@ function mockSliceJob(id: number) {
           objects: [name],
           print_time_seconds: 2700,
           filament_used_grams: 12,
+          bed_type: null,
         },
       ],
       filaments: { 1: slots },

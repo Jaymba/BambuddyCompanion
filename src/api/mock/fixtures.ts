@@ -208,7 +208,7 @@ applyScenario(new URLSearchParams(window.location.search).get('scenario'))
 
 // ---- Library (Phase 3) --------------------------------------------------------
 
-const plate = (index: number, name: string, minutes: number) => ({
+const plate = (index: number, name: string, minutes: number, bedType: string | null = null) => ({
   index,
   name,
   has_thumbnail: true,
@@ -216,6 +216,7 @@ const plate = (index: number, name: string, minutes: number) => ({
   objects: [name],
   print_time_seconds: minutes * 60,
   filament_used_grams: minutes / 3,
+  bed_type: bedType,
 })
 const slot = (slot_id: number, type: string, color: string, grams: number, tray_info_idx = '') => ({
   slot_id,
@@ -319,7 +320,7 @@ export const mockLibrary: MockLibraryEntry[] = [
       '3mf',
       300,
       { folder_id: 1 },
-      [plate(1, 'Organiser', 300)],
+      [plate(1, 'Organiser', 300, 'Textured PEI Plate')],
       { 1: [slot(1, 'PLA', '#D02727', 100, 'GFA00')] },
     ),
     embedded: { printer: 'Bambu Lab P2S 0.4 nozzle', process: '0.20mm Standard @BBL P2S' },

@@ -388,6 +388,7 @@ How the slice step picks presets (ported from Bambuddy's `slicePresetPicker.ts`,
 - **Process:** the 3MF's own if it fits the printer, else the compatible one nearest 0.20 mm (preferring "Standard" on a tie, where Bambuddy takes the first alphabetically).
 - **Filament:** per project slot, the right material on the right printer, nearest colour, higher tier. An STL's single slot takes the spool in use, by Bambu's naming ("Bambu PLA Basic @BBL P2S", "Generic PETG @BBL P2S").
 - **"Use the file's own settings":** offered and on when a 3MF was made for the chosen printer preset.
+- **Build plate** (added on request): Auto (the process preset's own plate), Cool Plate, Cool Plate SuperTack, Engineering Plate, Smooth PEI / High Temp Plate or Textured PEI Plate, Bambuddy's list, sent as `bed_type` (the slicer's `curr_bed_type` names; any other name slices as Cool Plate). Remembered per printer. Not sent with the file's own settings, which carry their own plate: the row says so instead.
 
 - Slicing flow for STL and unsliced 3MF, including the preset step (§7.3). STEP shows why it can't be sliced.
 - Camera plate check before starting a FarmLoop job.

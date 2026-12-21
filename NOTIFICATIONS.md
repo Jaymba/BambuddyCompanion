@@ -27,7 +27,7 @@ failed, plate needs clearing, and so on. Its website says it's free.
    - **Live Activities (iOS)**: on. This needs an iOS device ID; a group ID only
      gets push alerts.
    - **Dashboard URL (optional)**, under the advanced settings:
-     `https://print.jaystoltzfus.com`. This puts a button on the Live
+     `https://print.example.com` (your Bambuddy Go address). This puts a button on the Live
      Activity that opens Bambuddy Go (in Safari, see below).
    - Pick the events you want alerts for. Live Activities follow every print on
      their own; the event switches only control push alerts.

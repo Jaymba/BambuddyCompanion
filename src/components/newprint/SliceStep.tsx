@@ -19,6 +19,7 @@ import type {
 } from '../../api/types'
 import { type LoadedFilament, loadedFilaments } from '../../lib/filamentMatch'
 import { libraryFileName } from '../../lib/format'
+import { PLATE_TYPES, plateTypeLabel } from '../../lib/plateTypes'
 import {
   findPreset,
   pickFilamentPreset,
@@ -26,15 +27,23 @@ import {
   pickProcessPreset,
   presetForSpool,
 } from '../../lib/slicePresets'
+import { useStoredState } from '../../lib/storage'
 import { showToast } from '../../state/toasts'
 import { buttonStyles } from '../ui/buttons'
+import { Sheet } from '../ui/Sheet'
 import { Toggle } from '../ui/Toggle'
 import { PresetPicker } from './PresetPicker'
 
 const POLL_MS = 1_500
 
 type Picking =
-  { slot: 'printer' } | { slot: 'process' } | { slot: 'filament'; index: number } | null
+  | { slot: 'printer' }
+  | { slot: 'process' }
+  | { slot: 'filament'; index: number }
+  | { slot: 'plate-type' }
+  | null
+
+const isPlateType = (value: unknown) => value === null || typeof value === 'string'
 
 interface Overrides {
   printer?: PresetRef
@@ -61,7 +70,8 @@ export function SliceStep({
   file: LibraryFile
   plateId: number | null
   isMultiPlate: boolean
-  embedded: { printer: string | null; process: string | null }
+  /** An unsliced Bambu Studio project's own settings, including its plate's build plate. */
+  embedded: { printer: string | null; process: string | null; plateType: string | null }
   printer: Printer
   onSliced: (libraryFileId: number) => void
 }) {
@@ -73,6 +83,12 @@ export function SliceStep({
   const [embeddedChoice, setEmbeddedChoice] = useState<boolean | null>(null)
   const [picking, setPicking] = useState<Picking>(null)
   const [jobId, setJobId] = useState<number | null>(null)
+  // The build plate, remembered per printer. null = the process preset's own (Bambuddy's "Auto").
+  const [plateType, setPlateType] = useStoredState<string | null>(
+    `plate-type.${printer.id}`,
+    null,
+    isPlateType,
+  )
 
   const shortCodes = useMemo(() => models.data ?? {}, [models.data])
   const spools = useMemo(() => loadedFilaments(status.data), [status.data])
@@ -134,6 +150,9 @@ export function SliceStep({
       filament_colours: slots.map((slot) => slot.color ?? ''),
       ...(isMultiPlate && plateId !== null ? { plate: plateId } : {}),
       ...(useEmbedded ? { use_embedded_settings: true } : {}),
+      // The plate is patched onto the process preset, which the file's own
+      // settings don't use, so it only goes with the presets.
+      ...(!useEmbedded && plateType ? { bed_type: plateType } : {}),
     } as SliceRequest
     slice.mutate(body)
   }
@@ -206,6 +225,23 @@ export function SliceStep({
             ))}
           </>
         )}
+        {useEmbedded ? (
+          <li className="flex min-h-14 items-center gap-3 px-4 py-2">
+            <span className="w-20 shrink-0 text-sm text-muted">Plate</span>
+            <span className="min-w-0 flex-1 text-muted">
+              {embedded.plateType
+                ? `${plateTypeLabel(embedded.plateType)}, from the file`
+                : "From the file's own settings"}
+              <span className="block text-xs">Turn the file's settings off to choose another.</span>
+            </span>
+          </li>
+        ) : (
+          <PresetRow
+            label="Plate"
+            value={plateType ? plateTypeLabel(plateType) : "Auto (the process preset's plate)"}
+            onClick={() => setPicking({ slot: 'plate-type' })}
+          />
+        )}
       </ul>
 
       <button
@@ -217,7 +253,46 @@ export function SliceStep({
         {slice.isPending ? 'Starting…' : 'Slice'}
       </button>
 
-      {picking && (
+      <Sheet
+        open={picking?.slot === 'plate-type'}
+        onClose={() => setPicking(null)}
+        title="Build plate"
+      >
+        <ul className="-mx-3" role="radiogroup" aria-label="Build plate">
+          {[
+            { value: null, label: 'Auto', hint: "The process preset's own plate" },
+            ...PLATE_TYPES,
+          ].map((option) => {
+            const chosen = option.value === plateType
+            return (
+              <li key={option.value ?? 'auto'}>
+                <button
+                  type="button"
+                  role="radio"
+                  aria-checked={chosen}
+                  onClick={() => {
+                    setPlateType(option.value)
+                    setPicking(null)
+                  }}
+                  className={`flex min-h-12 w-full flex-col justify-center rounded-xl px-3 py-2 text-left active:bg-surface-2 ${chosen ? 'bg-accent/10' : ''}`}
+                >
+                  <span className="font-medium">
+                    {option.label}
+                    {chosen && <span className="text-accent"> (chosen)</span>}
+                  </span>
+                  {'hint' in option && <span className="text-sm text-muted">{option.hint}</span>}
+                </button>
+              </li>
+            )
+          })}
+        </ul>
+        <p className="text-sm text-muted">
+          Sets the bed temperature and first layer for that plate. The app remembers your choice for
+          this printer.
+        </p>
+      </Sheet>
+
+      {picking && picking.slot !== 'plate-type' && (
         <PresetPicker
           open
           title={

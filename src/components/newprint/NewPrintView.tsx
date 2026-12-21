@@ -202,6 +202,7 @@ export function NewPrintView({
           embedded={{
             printer: plates.data?.embedded_printer ?? null,
             process: plates.data?.embedded_process ?? null,
+            plateType: plate?.bed_type ?? null,
           }}
           printer={printer}
           onSliced={(id) => void onSliced(id)}
