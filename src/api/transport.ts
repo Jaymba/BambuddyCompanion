@@ -12,6 +12,13 @@ export interface RequestOptions {
 /** How requests reach Bambuddy. Swapped for fixtures in mock mode. */
 export interface Transport {
   request<T>(method: HttpMethod, path: string, options?: RequestOptions): Promise<T>
+  /** A multipart upload of `file` as the `file` field, reporting progress from 0 to 1. */
+  upload<T>(
+    path: string,
+    file: File,
+    query: RequestOptions['query'],
+    onProgress: (fraction: number) => void,
+  ): Promise<T>
 }
 
 /**
@@ -101,6 +108,39 @@ export const httpTransport: Transport = {
       throw new OfflineError()
     }
     return parseResponse<T>(res)
+  },
+
+  // XMLHttpRequest rather than fetch, because only XHR reports upload progress,
+  // which matters for a large file over cellular. XHR can't refuse redirects,
+  // so a Cloudflare sign-in shows up as a network error or an HTML answer;
+  // the caller's follow-up REST call (see client.ts) sorts out which.
+  upload<T>(
+    path: string,
+    file: File,
+    query: RequestOptions['query'],
+    onProgress: (fraction: number) => void,
+  ): Promise<T> {
+    return new Promise<T>((resolve, reject) => {
+      const xhr = new XMLHttpRequest()
+      xhr.open('POST', buildPath(path, query))
+      xhr.withCredentials = true
+      for (const [name, value] of Object.entries(authHeaders())) xhr.setRequestHeader(name, value)
+      xhr.upload.onprogress = (event) => {
+        if (event.lengthComputable) onProgress(event.loaded / event.total)
+      }
+      xhr.onerror = () => reject(new OfflineError())
+      xhr.onload = () => {
+        const headers = new Headers({ 'content-type': xhr.getResponseHeader('content-type') ?? '' })
+        const res = new Response(xhr.status === 204 ? null : xhr.responseText, {
+          status: xhr.status,
+          headers,
+        })
+        parseResponse<T>(res).then(resolve, reject)
+      }
+      const form = new FormData()
+      form.append('file', file)
+      xhr.send(form)
+    })
   },
 }
 

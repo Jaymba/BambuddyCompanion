@@ -1,22 +1,52 @@
-import { useQuery } from '@tanstack/react-query'
-import { QUEUE_REFRESH_MS } from '../config'
+import { useInfiniteQuery, useQuery } from '@tanstack/react-query'
+import { QUEUE_REFRESH_FAST_MS, QUEUE_REFRESH_MS } from '../config'
+import { PREVIOUS_FAILED_MESSAGE } from '../lib/queue'
 import { useConnection } from '../state/connection'
 import {
   getActiveQueue,
+  getFarmLoopSettings,
+  getFilamentRequirements,
+  getLibraryFile,
+  getLibraryFiles,
+  getLibraryFolders,
+  getLibraryPlates,
+  getProjectFilamentSlots,
+  getSlicerPresets,
+  getSlicerPrinterModels,
   getLastArchives,
   getPrinters,
   getPrinterStatus,
+  getQueueBatches,
+  getQueueHistory,
   getVersion,
 } from './endpoints'
+
+const HISTORY_PAGE_SIZE = 30
 
 export const queryKeys = {
   version: ['version'] as const,
   printers: ['printers'] as const,
   printerStatusAll: ['printerStatus'] as const,
   printerStatus: (printerId: number) => ['printerStatus', printerId] as const,
+  /** Everything queue-related, for invalidating after a change. */
   queueAll: ['queue'] as const,
-  activeQueue: (printerId: number) => ['queue', 'active', printerId] as const,
+  activeQueue: ['queue', 'active'] as const,
+  queueHistory: ['queue', 'history'] as const,
+  queueBatches: ['queue', 'batches'] as const,
+  skippedAfterFailure: (printerId: number) => ['queue', 'skipped', printerId] as const,
   lastArchives: ['archives', 'last-per-printer'] as const,
+  libraryAll: ['library'] as const,
+  libraryFiles: ['library', 'files'] as const,
+  libraryFolders: ['library', 'folders'] as const,
+  libraryFile: (fileId: number) => ['library', 'file', fileId] as const,
+  plates: (fileId: number) => ['library', 'plates', fileId] as const,
+  filamentRequirements: (fileId: number, plateId: number | null) =>
+    ['library', 'filament', fileId, plateId] as const,
+  farmLoopSettings: ['settings', 'farmloop'] as const,
+  slicerPresets: ['slicer', 'presets'] as const,
+  slicerPrinterModels: ['slicer', 'printer-models'] as const,
+  projectSlots: (fileId: number, plateId: number | null) =>
+    ['library', 'project-slots', fileId, plateId] as const,
 }
 
 export function useVersion() {
@@ -39,14 +69,52 @@ export function usePrinterStatus(printerId: number) {
 }
 
 /**
- * Pending and printing items for one printer. Bambuddy sends no queue-changed
- * event, so this polls, and useLiveUpdates refetches on print and queue events.
+ * Pending and printing items on all printers. Bambuddy sends no queue-changed
+ * event, so this polls (faster while the Queue tab is open), and
+ * useLiveUpdates refetches on print and queue events.
  */
-export function useActiveQueue(printerId: number) {
+export function useActiveQueue({ fast = false } = {}) {
   return useQuery({
-    queryKey: queryKeys.activeQueue(printerId),
-    queryFn: () => getActiveQueue(printerId),
+    queryKey: queryKeys.activeQueue,
+    queryFn: getActiveQueue,
+    staleTime: 5_000,
+    refetchInterval: fast ? QUEUE_REFRESH_FAST_MS : QUEUE_REFRESH_MS,
+  })
+}
+
+/** The Done list, a page at a time. */
+export function useQueueHistory() {
+  return useInfiniteQuery({
+    queryKey: queryKeys.queueHistory,
+    queryFn: ({ pageParam }) => getQueueHistory({ offset: pageParam, limit: HISTORY_PAGE_SIZE }),
+    initialPageParam: 0,
+    getNextPageParam: (lastPage, pages) => {
+      const loaded = pages.reduce((sum, page) => sum + page.items.length, 0)
+      return loaded < lastPage.total ? loaded : undefined
+    },
+    staleTime: 30_000,
+  })
+}
+
+/** Multi-copy jobs, for "2 of 5 done" on their cards. */
+export function useQueueBatches({ enabled = true } = {}) {
+  return useQuery({
+    queryKey: queryKeys.queueBatches,
+    queryFn: getQueueBatches,
     staleTime: 10_000,
+    enabled,
+  })
+}
+
+/** Jobs Bambuddy skipped on this printer because the previous print failed. */
+export function useSkippedAfterFailure(printerId: number) {
+  return useQuery({
+    queryKey: queryKeys.skippedAfterFailure(printerId),
+    queryFn: async () => {
+      const page = await getQueueHistory({ status: 'skipped', printer_id: printerId, limit: 100 })
+      return page.items.filter((item) => item.error_message === PREVIOUS_FAILED_MESSAGE)
+    },
+    staleTime: 15_000,
     refetchInterval: QUEUE_REFRESH_MS,
   })
 }
@@ -57,5 +125,85 @@ export function useLastArchives() {
     queryKey: queryKeys.lastArchives,
     queryFn: getLastArchives,
     staleTime: 60_000,
+  })
+}
+
+/** Every library file, for the file picker. */
+export function useLibraryFiles() {
+  return useQuery({ queryKey: queryKeys.libraryFiles, queryFn: getLibraryFiles, staleTime: 30_000 })
+}
+
+export function useLibraryFolders() {
+  return useQuery({
+    queryKey: queryKeys.libraryFolders,
+    queryFn: getLibraryFolders,
+    staleTime: 60_000,
+  })
+}
+
+export function usePlates(fileId: number | null) {
+  return useQuery({
+    queryKey: queryKeys.plates(fileId ?? -1),
+    queryFn: () => getLibraryPlates(fileId as number),
+    enabled: fileId !== null,
+    staleTime: 5 * 60_000,
+  })
+}
+
+export function useFilamentRequirements(fileId: number | null, plateId: number | null) {
+  return useQuery({
+    queryKey: queryKeys.filamentRequirements(fileId ?? -1, plateId),
+    queryFn: () => getFilamentRequirements(fileId as number, plateId),
+    enabled: fileId !== null,
+    staleTime: 5 * 60_000,
+  })
+}
+
+/** Bambuddy's plate-clear setting and FarmLoop G-code, for the warnings on the FarmLoop switch. */
+export function useFarmLoopSettings() {
+  return useQuery({
+    queryKey: queryKeys.farmLoopSettings,
+    queryFn: getFarmLoopSettings,
+    staleTime: 60_000,
+  })
+}
+
+/** All slicer presets. Slow to list (seconds), and they rarely change, so kept for a while. */
+export function useSlicerPresets(enabled: boolean) {
+  return useQuery({
+    queryKey: queryKeys.slicerPresets,
+    queryFn: getSlicerPresets,
+    enabled,
+    staleTime: 10 * 60_000,
+    gcTime: 30 * 60_000,
+  })
+}
+
+export function useSlicerPrinterModels(enabled: boolean) {
+  return useQuery({
+    queryKey: queryKeys.slicerPrinterModels,
+    queryFn: getSlicerPrinterModels,
+    enabled,
+    staleTime: 60 * 60_000,
+  })
+}
+
+/** Every filament slot of an unsliced project (or plate), for picking a preset per slot. */
+export function useProjectSlots(fileId: number | null, plateId: number | null) {
+  return useQuery({
+    queryKey: queryKeys.projectSlots(fileId ?? -1, plateId),
+    queryFn: () => getProjectFilamentSlots(fileId as number, plateId),
+    enabled: fileId !== null,
+    staleTime: 5 * 60_000,
+  })
+}
+
+/** One file's full record (notes, last printed, size), for its detail sheet. */
+export function useLibraryFile(fileId: number | null) {
+  return useQuery({
+    queryKey: queryKeys.libraryFile(fileId ?? -1),
+    queryFn: () => getLibraryFile(fileId as number),
+    enabled: fileId !== null,
+    staleTime: 30_000,
   })
 }

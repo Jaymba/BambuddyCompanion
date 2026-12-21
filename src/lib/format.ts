@@ -79,6 +79,11 @@ export function stripPrintExtension(filename: string): string {
   return filename.replace(/(\.gcode)?\.3mf$|\.gcode$/i, '')
 }
 
+/** A library file's display name: its print name, else the file name without extensions. */
+export function libraryFileName(file: { filename: string; print_name?: string | null }): string {
+  return file.print_name || stripPrintExtension(file.filename)
+}
+
 /** A queue item's display name: its label, else the archive or library file name. */
 export function queueItemName(item: {
   id: number

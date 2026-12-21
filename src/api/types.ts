@@ -19,9 +19,76 @@ export type AmsTray = Schemas['AMSTray']
 
 /** A queue entry, from GET /queue/. */
 export type QueueItem = Schemas['PrintQueueItemResponse']
+export type QueueItemUpdate = Schemas['PrintQueueItemUpdate']
+export type QueueHistoryPage = Schemas['PrintQueueHistoryResponse']
+/** A multi-copy job (quantity > 1), from GET /queue/batches. */
+export type QueueBatch = Schemas['PrintBatchResponse']
 
 /** A print in Bambuddy's archive, from GET /archives/last-per-printer. */
 export type Archive = Schemas['ArchiveResponse']
+
+/** POST /queue/ body. */
+export type QueueItemCreate = Schemas['PrintQueueItemCreate']
+
+/** A library file, from GET /library/files. Printable when `file_type` is `gcode.3mf` or `gcode`. */
+export type LibraryFile = Schemas['FileListResponse']
+export type LibraryFolder = Schemas['FolderTreeItem']
+/** GET /library/files/{id}. */
+export type LibraryFileDetail = Schemas['FileResponse']
+export type UploadedFile = Schemas['FileUploadResponse']
+
+// The next three are declared without a response model in Bambuddy; shapes
+// from backend/app/api/routes/library.py and checked against 1.4.0.
+
+/** One plate of a sliced 3MF, from GET /library/files/{id}/plates. */
+export interface PlateInfo {
+  index: number
+  name: string | null
+  has_thumbnail: boolean
+  thumbnail_url: string | null
+  objects: string[]
+  print_time_seconds: number | null
+  filament_used_grams: number | null
+  /** e.g. "Textured PEI Plate"; also the key for plate-check references. */
+  bed_type?: string | null
+}
+
+export interface PlatesResponse {
+  is_multi_plate: boolean
+  plates: PlateInfo[]
+  /** Printer and process presets an unsliced Bambu Studio project was set up with. */
+  embedded_printer?: string | null
+  embedded_process?: string | null
+}
+
+/** A filament slot a plate prints with, from GET /library/files/{id}/filament-requirements. */
+export interface FilamentRequirement {
+  /** 1-based slot in the 3MF; ams_mapping position is slot_id - 1. */
+  slot_id: number
+  type: string
+  /** "#RRGGBB", or "" when the file doesn't say. */
+  color: string
+  used_grams: number
+  /** Bambu filament id such as "GFA00" (PLA Basic). */
+  tray_info_idx?: string
+  /** Which nozzle, on dual-nozzle printers. */
+  nozzle_id?: number
+}
+
+export interface FilamentRequirementsResponse {
+  filaments: FilamentRequirement[]
+}
+
+/**
+ * The two Bambuddy settings FarmLoop depends on (PLAN §6). GET /settings/
+ * returns every setting; the app reads only these.
+ */
+export interface FarmLoopSettings {
+  /** App-wide "require plate clear". Off means Bambuddy never waits for the plate. */
+  requirePlateClear: boolean
+  /** End G-code per printer model, from the `gcode_snippets` JSON string. */
+  endGcodeByModel: Record<string, string>
+}
 
 /** GET /updates/version. Declared without a response model, so typed here. */
 export interface BambuddyVersion {
@@ -35,4 +102,44 @@ export interface SocketMessage {
   printer_id?: number
   data?: unknown
   [key: string]: unknown
+}
+
+// ---- Slicing and plate check (Phase 4) -----------------------------------------
+
+export type SliceRequest = Schemas['SliceRequest']
+export type PresetRef = Schemas['PresetRef']
+export type SlicerPreset = Schemas['UnifiedPreset']
+export type SlicerPresets = Schemas['UnifiedPresetsResponse']
+
+/** POST /library/files/{id}/slice answers 202 with this. */
+export interface SliceJobAccepted {
+  job_id: number
+  status: SliceJobState
+  status_url: string
+}
+
+export type SliceJobState = 'pending' | 'running' | 'completed' | 'failed'
+
+/** GET /slice-jobs/{id}. Jobs live in Bambuddy's memory: a 404 means it restarted or the job expired. */
+export interface SliceJob {
+  job_id: number
+  status: SliceJobState
+  /** Live progress from the slicer, when it reports any. */
+  progress: { stage?: string | null; total_percent?: number | null } | null
+  result?: { library_file_id: number; name: string; print_time_seconds?: number | null }
+  error_status?: number | null
+  error_detail?: string | null
+}
+
+/** GET /printers/{id}/camera/check-plate. `is_empty` means nothing while `needs_calibration` is true. */
+export interface PlateCheckResult {
+  is_empty: boolean
+  /** 0–1. */
+  confidence: number
+  difference_percent: number
+  message: string
+  needs_calibration: boolean
+  failure_reason: string | null
+  light_warning: boolean
+  debug_image_url?: string
 }

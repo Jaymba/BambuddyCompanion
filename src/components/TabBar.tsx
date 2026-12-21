@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react'
 
-export type Tab = 'printer' | 'queue' | 'new'
+export type Tab = 'printer' | 'queue' | 'library' | 'new'
 
 const TABS: { id: Tab; label: string; icon: ReactNode }[] = [
   {
@@ -14,6 +14,16 @@ const TABS: { id: Tab; label: string; icon: ReactNode }[] = [
     id: 'queue',
     label: 'Queue',
     icon: <path d="M4 6h16M4 12h16M4 18h10" strokeLinecap="round" />,
+  },
+  {
+    id: 'library',
+    label: 'Library',
+    icon: (
+      <path
+        d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"
+        strokeLinejoin="round"
+      />
+    ),
   },
   {
     id: 'new',

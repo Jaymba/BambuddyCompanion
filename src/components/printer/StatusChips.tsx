@@ -30,7 +30,7 @@ function farmLoopChip(job: QueueItem | undefined) {
   return <Chip tone="muted">FarmLoop off</Chip>
 }
 
-/** Door, chamber light, FarmLoop for the current job, and Wi-Fi. Read-only. */
+/** Door, FarmLoop for the current job, and Wi-Fi. Read-only (the light has its own switch). */
 export function StatusChips({
   status,
   currentJob,
@@ -45,9 +45,6 @@ export function StatusChips({
     <ul className="flex flex-wrap gap-2" aria-label="Printer status">
       <Chip tone={status.door_open ? 'warn' : 'muted'}>
         {status.door_open ? 'Door open' : 'Door closed'}
-      </Chip>
-      <Chip tone={status.chamber_light ? 'ok' : 'muted'}>
-        {status.chamber_light ? 'Light on' : 'Light off'}
       </Chip>
       {farmLoopChip(currentJob)}
       {status.wired_network ? (

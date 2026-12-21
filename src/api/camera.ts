@@ -41,17 +41,18 @@ const sleep = (ms: number) => new Promise((resolve) => window.setTimeout(resolve
  * is set by the first viewer, and keeps it for 5 s after the last viewer
  * leaves; without this, a frame-rate change would rejoin the old stream.
  * Gives up after about 3 s: another viewer, such as Bambuddy's own page, may
- * be watching, and then the stream keeps its rate.
+ * be watching, and then the stream keeps that viewer's rate (returns false).
  */
-export async function releaseCameraStream(printerId: number): Promise<void> {
-  if (IS_MOCK) return
+export async function releaseCameraStream(printerId: number): Promise<boolean> {
+  if (IS_MOCK) return true
   for (let attempt = 0; attempt < 6; attempt++) {
     await sleep(500) // Let the old connection close first.
     try {
       const result = await postCameraStop(printerId)
-      if (!result?.skipped) return
+      if (!result?.skipped) return true
     } catch {
-      return
+      return true
     }
   }
+  return false
 }

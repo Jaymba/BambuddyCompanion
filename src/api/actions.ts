@@ -1,0 +1,229 @@
+import { type QueryKey, useMutation, useQueryClient } from '@tanstack/react-query'
+import { applyPositions } from '../lib/queue'
+import { showToast } from '../state/toasts'
+import {
+  cancelQueueItem,
+  clearPlate,
+  createLibraryFolder,
+  createQueueItem,
+  deleteLibraryFile,
+  deleteQueueItem,
+  moveLibraryFiles,
+  pausePrint,
+  renameLibraryFile,
+  reorderQueue,
+  resumePrint,
+  resumePrinterQueue,
+  setChamberLight,
+  skipQueuePreheat,
+  startQueueItem,
+  stopPrint,
+  stopQueueItem,
+  updateQueueItems,
+} from './endpoints'
+import { ApiError, OfflineError, SessionExpiredError } from './errors'
+import { queryKeys } from './queries'
+import type { PrinterStatus, QueueItem, QueueItemCreate, QueueItemUpdate } from './types'
+
+/** What to tell the user when a command fails. */
+export function errorText(err: unknown): string {
+  if (err instanceof OfflineError)
+    return "Can't reach Bambuddy. Check your connection and try again."
+  if (err instanceof ApiError) return err.message
+  return 'Something went wrong. Try again.'
+}
+
+/** Bambuddy's 409 when the loaded filament won't do for a job being started. */
+export function filamentProblem(err: unknown): 'insufficient' | 'unmatched' | null {
+  if (!(err instanceof ApiError) || err.status !== 409) return null
+  const code = (err.detail as { detail?: { code?: string } } | undefined)?.detail?.code
+  if (code === 'insufficient_filament') return 'insufficient'
+  if (code === 'unmatched_filament') return 'unmatched'
+  return null
+}
+
+interface ActionOptions<V> {
+  /** Toast on success; null for none. */
+  done: (vars: V) => string | null
+  /** What to refetch afterwards, whether it worked or not. */
+  refresh: (vars: V) => QueryKey[]
+  /** Return true when the caller has dealt with the error itself. */
+  handleError?: (err: unknown, vars: V) => boolean
+}
+
+function useAction<V, R = unknown>(run: (vars: V) => Promise<R>, options: ActionOptions<V>) {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: run,
+    onSuccess: (_result, vars) => {
+      const message = options.done(vars)
+      if (message) showToast(message)
+    },
+    onError: (err, vars) => {
+      if (err instanceof SessionExpiredError) return // The app switches to the sign-in screen.
+      if (options.handleError?.(err, vars)) return
+      showToast(errorText(err), 'danger')
+    },
+    onSettled: (_result, _err, vars) => {
+      for (const queryKey of options.refresh(vars)) {
+        void queryClient.invalidateQueries({ queryKey })
+      }
+    },
+  })
+}
+
+/** Commands for one printer (PLAN §7.1). */
+export function usePrinterActions(printerId: number) {
+  const queryClient = useQueryClient()
+  const statusKey = queryKeys.printerStatus(printerId)
+  const afterPrintChange = () => [statusKey, queryKeys.queueAll, queryKeys.lastArchives]
+
+  const pause = useAction(() => pausePrint(printerId), {
+    done: () => 'Pausing the print',
+    refresh: () => [statusKey],
+  })
+  const resume = useAction(() => resumePrint(printerId), {
+    done: () => 'Resuming the print',
+    refresh: () => [statusKey],
+  })
+  /** Through the queue when the print is a queue job, so its record ends as cancelled. */
+  const stop = useAction(
+    (queueItemId: number | null) =>
+      queueItemId !== null ? stopQueueItem(queueItemId) : stopPrint(printerId),
+    { done: () => 'Stopping the print', refresh: afterPrintChange },
+  )
+  const plateClear = useAction(() => clearPlate(printerId), {
+    done: () => 'Plate marked clear. The next job starts shortly.',
+    refresh: afterPrintChange,
+  })
+
+  // The light flips at once; the printer's own report follows over the WebSocket.
+  const light = useMutation({
+    mutationFn: (on: boolean) => setChamberLight(printerId, on),
+    onMutate: async (on) => {
+      await queryClient.cancelQueries({ queryKey: statusKey })
+      const previous = queryClient.getQueryData<PrinterStatus>(statusKey)
+      if (previous) queryClient.setQueryData(statusKey, { ...previous, chamber_light: on })
+      return { previous }
+    },
+    onError: (err, _on, context) => {
+      if (context?.previous) queryClient.setQueryData(statusKey, context.previous)
+      if (!(err instanceof SessionExpiredError)) showToast(errorText(err), 'danger')
+    },
+  })
+
+  return { pause, resume, stop, plateClear, light }
+}
+
+/** Queues a new print (PLAN §5.5). Resolves with the created item (the first copy of a batch). */
+export function useCreatePrint() {
+  return useAction((body: QueueItemCreate) => createQueueItem(body), {
+    done: (body) => (body.quantity > 1 ? `Queued ${body.quantity} copies` : 'Queued'),
+    refresh: () => [queryKeys.queueAll, queryKeys.libraryFiles],
+  })
+}
+
+/** Commands on queue items (PLAN §7.2). Several ids act on every copy of a multi-copy job. */
+export function useQueueActions() {
+  const queryClient = useQueryClient()
+  const queue = () => [queryKeys.queueAll]
+  const plural = (ids: number[], one: string, many: string) =>
+    ids.length === 1 ? one : many.replace('{n}', String(ids.length))
+
+  const update = useAction(
+    (vars: { ids: number[]; changes: QueueItemUpdate; message: string }) =>
+      updateQueueItems(vars.ids, vars.changes),
+    { done: (vars) => vars.message, refresh: queue },
+  )
+
+  /** Releases held jobs. Stops at the first filament complaint and hands it to the caller. */
+  const start = useAction(
+    async (vars: {
+      ids: number[]
+      skipFilamentCheck?: boolean
+      onFilamentProblem?: () => void
+    }) => {
+      for (const id of vars.ids) await startQueueItem(id, vars.skipFilamentCheck)
+    },
+    {
+      done: (vars) =>
+        plural(vars.ids, 'Released. It starts when the printer is ready.', '{n} copies released.'),
+      refresh: queue,
+      handleError: (err, vars) => {
+        if (!filamentProblem(err) || !vars.onFilamentProblem) return false
+        vars.onFilamentProblem()
+        return true
+      },
+    },
+  )
+
+  const skipPreheat = useAction((id: number) => skipQueuePreheat(id), {
+    done: () => 'Skipping the preheat',
+    refresh: queue,
+  })
+
+  const cancel = useAction(
+    async (ids: number[]) => {
+      for (const id of ids) await cancelQueueItem(id)
+    },
+    { done: (ids) => plural(ids, 'Job cancelled', '{n} copies cancelled'), refresh: queue },
+  )
+
+  const remove = useAction(
+    async (ids: number[]) => {
+      for (const id of ids) await deleteQueueItem(id)
+    },
+    { done: (ids) => plural(ids, 'Job removed', '{n} copies removed'), refresh: queue },
+  )
+
+  const resumeAfterFailure = useAction((printerId: number) => resumePrinterQueue(printerId), {
+    done: () => 'Skipped jobs are back in the queue',
+    refresh: queue,
+  })
+
+  // Optimistic, so a dropped card stays where it was dropped.
+  const reorder = useMutation({
+    mutationFn: (positions: { id: number; position: number }[]) => reorderQueue(positions),
+    onMutate: async (positions) => {
+      await queryClient.cancelQueries({ queryKey: queryKeys.activeQueue })
+      const previous = queryClient.getQueryData<QueueItem[]>(queryKeys.activeQueue)
+      if (previous) {
+        queryClient.setQueryData(queryKeys.activeQueue, applyPositions(previous, positions))
+      }
+      return { previous }
+    },
+    onError: (err, _positions, context) => {
+      if (context?.previous) queryClient.setQueryData(queryKeys.activeQueue, context.previous)
+      if (!(err instanceof SessionExpiredError)) showToast(errorText(err), 'danger')
+    },
+    onSettled: () => void queryClient.invalidateQueries({ queryKey: queryKeys.queueAll }),
+  })
+
+  return { update, start, skipPreheat, cancel, remove, resumeAfterFailure, reorder }
+}
+
+/** Library changes (PLAN §5.4). Deleting moves a file to Bambuddy's trash. */
+export function useLibraryActions() {
+  const library = () => [queryKeys.libraryAll]
+
+  const rename = useAction(
+    (vars: { fileId: number; filename: string }) => renameLibraryFile(vars.fileId, vars.filename),
+    { done: () => 'Renamed', refresh: library },
+  )
+  const move = useAction(
+    (vars: { fileIds: number[]; folderId: number | null; folderName: string }) =>
+      moveLibraryFiles(vars.fileIds, vars.folderId),
+    { done: (vars) => `Moved to ${vars.folderName}`, refresh: library },
+  )
+  const remove = useAction((fileId: number) => deleteLibraryFile(fileId), {
+    done: () => "Moved to Bambuddy's trash",
+    refresh: () => [queryKeys.libraryAll, queryKeys.queueAll],
+  })
+  const createFolder = useAction(
+    (vars: { name: string; parentId: number | null }) =>
+      createLibraryFolder(vars.name, vars.parentId),
+    { done: (vars) => `Folder ${vars.name} created`, refresh: library },
+  )
+
+  return { rename, move, remove, createFolder }
+}

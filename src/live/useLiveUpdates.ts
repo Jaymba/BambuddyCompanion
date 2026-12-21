@@ -47,6 +47,9 @@ export function useLiveUpdates(): void {
       if (changesArchives(message.type)) {
         void queryClient.invalidateQueries({ queryKey: queryKeys.lastArchives })
       }
+      if (message.type === 'library_files_changed') {
+        void queryClient.invalidateQueries({ queryKey: queryKeys.libraryAll })
+      }
     })
 
     // Anything could have changed while disconnected: refresh the snapshots.

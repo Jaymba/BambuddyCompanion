@@ -32,3 +32,8 @@ export function queueItemThumbnailUrl(item: {
   if (item.archive_id !== null) return archiveThumbnailUrl(item.archive_id)
   return null
 }
+
+export function plateThumbnailUrl(fileId: number, plateIndex: number): string {
+  if (IS_MOCK) return mockImage(`Plate ${plateIndex}`)
+  return `${API_BASE}/library/files/${fileId}/plate-thumbnail/${plateIndex}`
+}

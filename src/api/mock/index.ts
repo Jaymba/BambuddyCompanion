@@ -1,11 +1,20 @@
 // Mock mode: fixture REST answers and a fake WebSocket. Nothing here touches
-// the network, so printer commands can never be sent from `npm run dev:mock`.
+// the network, so printer commands can never be sent from `npm run dev:mock`;
+// they change the local fixtures instead (see commands.ts).
 import { reportLive, reportSocket } from '../../state/connection'
 import { ApiError } from '../errors'
 import type { LiveSocket } from '../socket'
-import type { HttpMethod, Transport } from '../transport'
+import type { HttpMethod, RequestOptions, Transport } from '../transport'
 import type { PrinterStatus, SocketMessage } from '../types'
-import { mockArchives, mockPrinters, mockQueue, mockStatus, mockVersion } from './fixtures'
+import { handleMockCommand, mockHistory, mockLibraryGet, mockUpload } from './commands'
+import {
+  mockArchives,
+  mockBatches,
+  mockPrinters,
+  mockQueue,
+  mockStatus,
+  mockVersion,
+} from './fixtures'
 
 const delay = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 
@@ -17,12 +26,14 @@ function mockSnapshot(): Blob {
 }
 
 export const mockTransport: Transport = {
-  async request<T>(method: HttpMethod, path: string): Promise<T> {
+  async request<T>(method: HttpMethod, path: string, options?: RequestOptions): Promise<T> {
     const id = mockStatus.id
     if (method !== 'GET') {
-      await delay(150)
-      console.info(`[mock] ${method} ${path} not sent: mock mode never sends commands.`)
-      return { mock: true } as T
+      await delay(300)
+      console.info(`[mock] ${method} ${path}: applied to the fixtures, nothing sent.`)
+      const result = handleMockCommand(method, path, options)
+      if (result === undefined) throw new ApiError(404, `[mock] No handler for ${method} ${path}`)
+      return structuredClone(result) as T
     }
     if (path === `/printers/${id}/camera/snapshot`) {
       await delay(1500) // A real capture takes about 2.5 s.
@@ -37,8 +48,26 @@ export const mockTransport: Transport = {
         mockQueue.filter((item) => item.status === 'pending' || item.status === 'printing'),
       ) as T
     }
+    if (path === '/queue/history') return structuredClone(mockHistory(options?.query)) as T
+    if (path === '/queue/batches') return structuredClone(mockBatches) as T
     if (path === '/archives/last-per-printer') return structuredClone(mockArchives) as T
+    const library = mockLibraryGet(path, options?.query)
+    if (library !== undefined) return structuredClone(library) as T
     throw new ApiError(404, `[mock] No fixture for GET ${path}`)
+  },
+
+  async upload<T>(
+    _path: string,
+    file: File,
+    query: RequestOptions['query'],
+    onProgress: (fraction: number) => void,
+  ): Promise<T> {
+    console.info(`[mock] upload ${file.name}: kept in the browser, nothing sent.`)
+    return (await mockUpload(
+      file,
+      onProgress,
+      (query?.folder_id as number | null | undefined) ?? null,
+    )) as T
   },
 }
 

@@ -8,10 +8,11 @@ export const API_BASE = '/api/v1'
 export const SIGNIN_PATH = '/signin'
 
 /**
- * Live camera frame rates on offer. Bambuddy defaults to 10 and allows up to 30
- * for the P2S, but MJPEG is heavy on cellular, so the app stays at 10 or below.
+ * Live camera frame rates on offer. Bambuddy defaults to 10 and caps the P2S at
+ * 30. MJPEG is heavy on cellular (30 fps is roughly 25 GB an hour), so the data
+ * estimate under the camera matters most at the top end.
  */
-export const CAMERA_FPS_OPTIONS = [2, 5, 10] as const
+export const CAMERA_FPS_OPTIONS = [2, 5, 10, 30] as const
 export type CameraFps = (typeof CAMERA_FPS_OPTIONS)[number]
 export const DEFAULT_CAMERA_FPS: CameraFps = 5
 
@@ -21,11 +22,16 @@ export const SNAPSHOT_INTERVAL_MS = 8_000
 export const SNAPSHOT_RETRY_MS = 3_000
 
 // Measured on a P2S (PLAN §5.2), for the data estimates under the camera.
-/** One frame of the live MJPEG stream: 150–200 KB depending on the scene; the higher figure. */
-export const LIVE_FRAME_BYTES = 200_000
+/** One frame of the live MJPEG stream: 150–300 KB measured, depending on the scene and light. */
+export const LIVE_FRAME_BYTES = 250_000
 /** One full-quality snapshot, and how long Bambuddy takes to capture it. */
 export const SNAPSHOT_BYTES = 235_000
 export const SNAPSHOT_CAPTURE_MS = 2_500
 
-/** How often to refresh the printer's queue items while the printer view is open. */
+/** How often to refresh the queue. Bambuddy has no queue-changed event (PLAN §7.2). */
 export const QUEUE_REFRESH_MS = 30_000
+/** …and while the Queue tab is open. */
+export const QUEUE_REFRESH_FAST_MS = 8_000
+
+/** How long Stop has to be held down before it fires. */
+export const HOLD_TO_CONFIRM_MS = 1_200

@@ -2,7 +2,9 @@
 
 A mobile-first PWA for checking on and running a Bambu printer from your phone,
 built on a self-hosted [Bambuddy](https://github.com/maziggy/bambuddy) instance.
-See [PLAN.md](PLAN.md) for the design and phases, and [DEPLOY.md](DEPLOY.md) to run it.
+See [PLAN.md](PLAN.md) for the design and phases, [DEPLOY.md](DEPLOY.md) to run it,
+[NOTIFICATIONS.md](NOTIFICATIONS.md) for phone alerts and [SHORTCUTS.md](SHORTCUTS.md)
+for Siri and Shortcuts ideas.
 
 ## Development
 
@@ -28,8 +30,9 @@ npm run dev:mock
 ```
 
 Runs on fixture data with a fake live feed. Nothing is sent to Bambuddy, so no
-printer commands can go out. Add `?scenario=idle`, `?scenario=plate` or
-`?scenario=offline` to the URL to see the other printer states.
+printer commands can go out. Commands change the local fixtures instead, so every button can be tried. Add
+`?scenario=` and one of `idle`, `plate`, `failed`, `offline`, `farmloop-off`,
+`slice-fail` or `plate-uncalibrated` to the URL to see other states.
 
 ### Scripts
 
@@ -49,7 +52,7 @@ src/
   api/          REST client, WebSocket client, generated types, mock mode
   live/         WebSocket → query cache wiring
   state/        Connection state (live / offline / session expired)
-  lib/          Formatting, stored preferences, AMS tray numbering
-  components/   UI: camera/ and printer/ make up the Printer tab
+  lib/          Formatting, stored preferences, AMS trays, filament matching, queue logic
+  components/   UI by tab: printer/ + camera/, queue/, newprint/; shared bits in ui/
 nginx/          nginx config template used by the Docker image
 ```

@@ -25,7 +25,7 @@ A mobile-first PWA for checking on and running my Bambu P2S from my phone, built
 - **Bambuddy's own login is turned off** (auth disabled), so no API keys or stream tokens are needed today.
 - Printer: **Bambu P2S**, 0.4 mm nozzle, with AMS, in LAN-only + Developer Mode. Only printer for now.
 - **FarmLoop Stage 1** (push-off only) via Bambuddy's G-code Injection: *Settings → G-code snippets → P2S → End G-code* (Start G-code left empty).
-- The slicer sidecar is running (port 3001), so Bambuddy can slice STL/3MF. STEP slicing is a separate project in progress on the Bambuddy side.
+- The slicer sidecar is running (port 3001), so Bambuddy can slice STL/3MF. STEP can't be sliced: Bambuddy 1.4 refuses it because the OrcaSlicer and Bambu Studio CLIs only read STL and 3MF.
 
 ---
 
@@ -125,11 +125,11 @@ All paths are under the API prefix **`/api/v1`**. Auth is off today; see §9 for
 
 | Purpose | Method & path | Notes |
 |---|---|---|
-| Live stream | `GET /printers/{id}/camera/stream?fps=5` | `multipart/x-mixed-replace` MJPEG; use directly as an `<img src>`. Bambuddy builds the P2S stream from RTSP with ffmpeg; `fps` defaults to 10 and is capped at 30 (5 for A1/P1). **Measured on my P2S: 150–200 KB per frame depending on the scene, so 5 fps ≈ 1 MB/s ≈ 3.6 GB/hour.** Bambuddy runs **one shared stream per printer, at the frame rate of the viewer who started it**, and keeps it for 5 s after the last viewer leaves. To change the frame rate, close the stream and call `/camera/stop` until it no longer answers `skipped: true`, then reopen (measured: a 2 → 10 fps switch delivers 10.3 fps, first frame after ~4 s). |
+| Live stream | `GET /printers/{id}/camera/stream?fps=5` | `multipart/x-mixed-replace` MJPEG; use directly as an `<img src>`. Bambuddy builds the P2S stream from RTSP with ffmpeg; `fps` defaults to 10 and is capped at 30 (5 for A1/P1). **Measured on my P2S: 150–300 KB per frame depending on the scene and light, so 5 fps ≈ 1.25 MB/s ≈ 4.5 GB/hour** (the app's estimates use 250 KB). Bambuddy runs **one shared stream per printer, at the frame rate of the viewer who started it**, and keeps it for 5 s after the last viewer leaves. To change the frame rate, close the stream and call `/camera/stop` until it no longer answers `skipped: true`, then reopen (measured: a 2 → 10 fps switch delivers 10.3 fps, first frame after ~4 s). While another viewer (e.g. Bambuddy's own page) is attached, the rate can't change; the app says so on the video. |
 | Stop stream | `POST /printers/{id}/camera/stop` | Bambuddy counts viewers and **ignores this while any viewer is still attached**. The stream really ends ~5 s after the last HTTP connection closes. So: first remove the `<img>` (or set `src` to an empty data URI), *then* `navigator.sendBeacon` this endpoint (it accepts POST for that reason). |
 | Camera status | `GET /printers/{id}/camera/status` | Use to verify the stream stopped (Phase 1). |
 | Snapshot | `GET /printers/{id}/camera/snapshot` | Single full-quality JPEG, **~235 KB, ~2.5 s to capture** on my P2S (it opens its own RTSP connection; while a live viewer is attached it returns the live frame instead). Bambuddy's camera wall polls it every 8 s. Holds no stream open, so nothing to stop. If Bambuddy's *camera light* setting is on, each capture holds the chamber light on, with a 15 s grace so polling doesn't make it flash. |
-| Plate empty check | `GET /printers/{id}/camera/check-plate` | Vision check vs. a calibrated empty-plate reference. Needs chamber light on and calibration done in Bambuddy. Treat as advisory. |
+| Plate empty check | `GET /printers/{id}/camera/check-plate?plate_type=…&include_debug_image=true` | Vision check vs. a calibrated empty-plate reference (up to 5 references, per plate type). Needs chamber light on and calibration done in Bambuddy ("Manage plate detection calibration" → "Calibrate Empty Plate"). Treat as advisory. **Uncalibrated, it still answers `is_empty: true` with `confidence: 0` and `needs_calibration: true`**, so check that flag first. ~2.4 s. Mine is not calibrated yet (checked Dec 20, 2026). |
 
 The service worker must **not** see camera requests at all (Safari can't stream through a service worker; Bambuddy's own SW skips them for the same reason). See §8.
 
@@ -141,28 +141,30 @@ The service worker must **not** see camera requests at all (Safari can't stream 
 | Create | `POST /queue/` | See §5.5. |
 | Update | `PATCH /queue/{item_id}` | e.g. `{ "gcode_injection": true, "clears_plate": true }`. |
 | Reorder | `POST /queue/reorder` | Body: `{"items": [{"id": 12, "position": 1}, …]}`. Only `pending` items move. Positions are **one order across all printers**, so compute them from the full list, not one printer's slice. |
-| Start now | `POST /queue/{item_id}/start-now` | |
+| Start a held job | `POST /queue/{item_id}/start?skip_filament_check=` | Releases a `manual_start` ("Held") item to the scheduler. **409** with `detail.code` `insufficient_filament` or `unmatched_filament` when the loaded filament won't do; ask, then retry with `skip_filament_check=true`. |
+| Skip preheat | `POST /queue/{item_id}/start-now` | **Not "jump the queue"**: it only cuts short a job's queue preheat or heat soak, and answers 409 when the job isn't heating. `PrinterStatus.queue_preheat.queue_item_id` says which job is preheating. To run a job next, reorder it to the top. |
 | Cancel (pending) | `POST /queue/{item_id}/cancel` | |
-| Stop (printing) | `POST /queue/{item_id}/stop` | |
+| Stop (printing) | `POST /queue/{item_id}/stop` | Sends the stop and closes the queue record as cancelled ("Stopped by user"). Confirmed better than the printer stop for queue jobs. |
 | Delete | `DELETE /queue/{item_id}` | |
 | History | `GET /queue/history` | For the "Done" tab. Paginated: returns `items` plus a total. Params: `printer_id`, `status` (one of completed/failed/skipped/cancelled), `sort_by` (`date`/`name`/`printer`), `reverse`, `limit` (default 50), `offset`. |
 | Batches | `GET /queue/batches`, `GET /queue/batches/{id}` | Quantity > 1 creates a batch; show batches as a group with "3 of 10". |
-| Resume after failure | `POST /queue/printer/{printer_id}/resume` | Clears the "require previous success" gate. |
+| Resume after failure | `POST /queue/printer/{printer_id}/resume` | After a failed print, Bambuddy moves this printer's jobs that need a successful previous print to **`skipped`**, with `error_message` "Previous print failed or was aborted". This puts them all back to pending (whatever their age) and clears the gate; returns `{acknowledged, restored}`. |
+| Bulk update | `PATCH /queue/bulk` | `{item_ids: [...], ...fields}`: the same change to several items, e.g. FarmLoop on every copy of a batch. |
 
 ### 5.4 Library
 
 | Purpose | Method & path | Notes |
 |---|---|---|
 | Folders | `GET /library/folders` | Tree. |
-| Files | `GET /library/files` | **No search, sort or "recent" params.** Filters: `folder_id`, `recursive`, `include_root`, `tag_ids`, `project_id`. For Recent and Search, fetch once with `recursive=true` and sort/filter in the app by `created_at` or `print_count`. Each file has `filename`, `print_name`, `thumbnail_path`, `print_time_seconds`, `filament_used_grams`, `sliced_for_model`, `clears_plate`, `created_at`, `print_count`. |
+| Files | `GET /library/files` | **No search, sort or "recent" params.** Filters: `folder_id`, `recursive`, `include_root`, `tag_ids`, `project_id`. For Recent and Search, fetch once with **`include_root=false` and no `folder_id`**, which returns every file in every folder (`recursive=true` only works together with a `folder_id`; checked on 1.4.0), and sort/filter in the app by `created_at` or `print_count`. A file is printable when `file_type` is `gcode.3mf` (or `gcode`); `3mf`, `stl` and `step` need slicing. `folder_name` comes back null, so names come from `GET /library/folders`. Each file has `filename`, `print_name`, `thumbnail_path`, `print_time_seconds`, `filament_used_grams`, `sliced_for_model`, `clears_plate`, `created_at`, `print_count`. |
 | File detail | `GET /library/files/{id}` | |
 | Thumbnail | `GET /library/files/{id}/thumbnail` | |
 | Plates | `GET /library/files/{id}/plates` | Multi-plate 3MF. |
 | Plate thumbnail | `GET /library/files/{id}/plate-thumbnail/{plate_index}` | |
 | Filament needs | `GET /library/files/{id}/filament-requirements?plate_id=…` | Drives the AMS slot mapping step. |
-| Upload | `POST /library/files?folder_id=…&clears_plate=…` | `multipart/form-data`, field `file`. |
-| Slice (Phase 4) | `POST /library/files/{id}/slice` | Returns 202 with a `job_id`. Takes a `SliceRequest` body (`backend/app/schemas/slicer.py`): printer, process and filament presets (by id or `PresetRef`), `plate`, `export_3mf`, `use_embedded_settings`, `auto_orient`, `auto_arrange`, … |
-| Slicer presets (Phase 4) | `GET /slicer/presets`, `GET /slicer/printer-models`, `GET /slicer/loaded-spools` | Feed the preset step (§7.3). `loaded-spools` can pre-select filament presets from what's in the AMS. |
+| Upload | `POST /library/files?folder_id=…&clears_plate=…` | `multipart/form-data`, field `file`. Bambuddy decides `file_type` (and so whether it's sliced) from the content. **Cloudflare's proxy refuses bodies over 100 MB** on its free and Pro plans, so bigger files have to go in through Bambuddy on the LAN. |
+| Slice (Phase 4) | `POST /library/files/{id}/slice` | Returns 202 with a `job_id`. Takes a `SliceRequest` body (`backend/app/schemas/slicer.py`): printer, process and filament presets as `PresetRef`s (one filament preset per **project** slot, from `filament-requirements?full_slots=true`; an STL has one), `filament_colours`, `plate` (multi-plate only), `use_embedded_settings`, … The refs are required even with `use_embedded_settings`. The app sends what Bambuddy's own slice dialog sends and leaves `export_3mf`, `auto_orient` and `auto_arrange` to their defaults. **STEP is refused** (400): the CLI slicers only read STL and 3MF. |
+| Slicer presets (Phase 4) | `GET /slicer/presets`, `GET /slicer/printer-models`, `GET /slicer/loaded-spools` | Feed the preset step (§7.3). Presets come in four tiers (local, orca_cloud, cloud, standard); mine has only **standard**: 80 printer, 265 process, 2,247 filament presets, ~4.5 s to list. Standard preset ids are their names ("Bambu PLA Basic @BBL P2S"), and every filament and process preset lists its `compatible_printers`. |
 | Slice job | `GET /slice-jobs/{job_id}` | `status`, `progress`, and `result` when completed (holds the new library file id) or `error_detail` when failed. Jobs live only in memory: a 404 means the job expired (e.g. Bambuddy restarted). |
 
 Note: `POST /library/files/{id}/print` is **gone (410)**. Always create a queue item instead.
@@ -195,6 +197,12 @@ Key fields of `PrintQueueItemCreate` (see `backend/app/schemas/print_queue.py`):
 **Global tray IDs** (from Bambuddy's `frontend/src/utils/trayIds.ts`): AMS / AMS 2 Pro slot = `ams_id * 4 + slot`; AMS-HT = its `ams_id` (128–135); external spool = 254 (or 255). Reuse that file's logic rather than writing a new one.
 
 `clears_plate: null` means "take it from the library file". Always send an explicit `true`/`false` from this app.
+
+Checked against Bambuddy's own print dialog and `add_to_queue` (Dec 20, 2026):
+- **Quantity > 1:** one request; Bambuddy creates the batch and that many queue items itself. (Its dialog pre-creates the batch with per-plate targets first; not needed for one plate.)
+- **Top of the queue:** `insert_at_top: true` with `insert_position: 1`; the items behind move down by the quantity. Bambuddy's dialog calls this "ASAP".
+- **`skip_filament_check: true`** when the user deliberately picked a different material for a slot, as Bambuddy's dialog does, so the scheduler doesn't hold the job over it.
+- **Filament matching** is ported from Bambuddy's `useFilamentMapping.ts` and `amsHelpers.ts` (variant + colour first, then the exact colour, a similar one within 40 per RGB channel, ranked by CIEDE2000; then fallbacks). No `ams_mapping` is sent when the printer's trays aren't known, so Bambuddy maps at dispatch.
 
 ### 5.6 Webhook endpoints (not for this app; for iOS Shortcuts in Phase 4)
 
@@ -252,7 +260,7 @@ Bottom tab bar with three tabs: **Printer**, **Queue**, **New**. Design for mult
 ### 7.1 Printer (home)
 
 - Camera on top, 16:9, full width. **Tap to open a full-screen overlay** that fills the viewport and follows the phone's rotation. iPhone Safari has no Fullscreen API for images and no orientation lock, so this is a CSS overlay, not real fullscreen.
-- Live / Snapshot toggle (snapshot refreshes every few seconds) to save data on cellular, and a **frame-rate choice for Live: 2, 5 or 10 fps** (default 5). Show the rough data use per hour under the controls. Remember both choices on the device; Safari can't tell cellular from Wi-Fi. Start in Snapshot until I pick otherwise.
+- Live / Snapshot toggle (snapshot refreshes every few seconds) to save data on cellular, and a **frame-rate choice for Live: 2, 5, 10 or 30 fps** (default 5; 30 fps is roughly 25 GB an hour). Show the rough data use per hour under the controls. Remember both choices on the device; Safari can't tell cellular from Wi-Fi. Start in Snapshot until I pick otherwise.
 - Under it: job name + cover thumbnail, progress bar with %, **time left and ETA clock time**, layer X / Y.
 - Temperatures row: nozzle, bed, chamber (current / target).
 - AMS strip: colored chips for each tray with material and remaining %, active tray highlighted.
@@ -267,7 +275,9 @@ Bottom tab bar with three tabs: **Printer**, **Queue**, **New**. Design for mult
 - Segmented control: **Up next** (pending + printing) / **Done** (history).
 - Cards: thumbnail, name, est. time, filament color dot + type, FarmLoop badge, batch progress ("3 of 10"), `waiting_reason` when present.
 - Drag handle to reorder (long-press to drag; dnd-kit touch sensor with a delay; `-webkit-touch-callout: none` and `user-select: none` on cards).
-- Overflow menu: Start now, FarmLoop on/off, Cancel, Delete. (No swipe actions in v1; swipe and drag on the same card fight each other.)
+- Overflow menu: Start (held jobs), Skip the preheat (while preheating), Move to top, FarmLoop on/off, Cancel, Delete; Stop for the printing job. (No swipe actions in v1; swipe and drag on the same card fight each other.)
+- Consecutive copies of a multi-copy job (same `batch_id`) show as one card ("×3", "2 of 5 done") and move and change together.
+- When jobs were skipped after a failed print, a banner lists them with "Put back in the queue" (§5.3, resume after failure).
 - Freshness: poll every 5–10 s while the tab is visible, and refetch on `print_start`, `print_complete` and `queue_item_*` WebSocket events. No pull-to-refresh (home-screen apps don't have one built in); a refresh button in the header is enough.
 
 ### 7.3 New print (step-by-step sheet)
@@ -304,6 +314,7 @@ Bottom tab bar with three tabs: **Printer**, **Queue**, **New**. Design for mult
 - The app has no secrets in it. Protection comes from Cloudflare Access in front of the whole hostname.
 - On the LAN, Bambuddy itself is open: it listens on the VM's port 8000 with its login off, so anyone on my network has full control. Cloudflare Access only protects the internet path. Acceptable at home; noted so it's a conscious choice.
 - With Bambuddy's login off, `GET /printers/` includes each printer's LAN **`access_code`**. It reaches the phone (behind Access) because the app needs that list. The app must never display, log or persist it, and mock fixtures must not contain a real one.
+- `GET /settings/` returns all of Bambuddy's settings. The app reads `require_plate_clear` and `gcode_snippets` from it for the FarmLoop warnings and keeps nothing else.
 - If I turn on Bambuddy's own login later, the app will need:
   - An API key sent as `X-API-Key` (or `Authorization: Bearer bb_…`), injected by **nginx** from an env var, not stored in the frontend. The key needs `printers:clear_plate` for FarmLoop, since turning on `clears_plate` requires it.
   - A camera stream token from `POST /printers/camera/stream-token` (60-minute token, appended as `?token=`).
@@ -339,17 +350,32 @@ Stop after each phase for me to test on my iPhone.
 - **Done when:** the camera and live progress update on my phone over cellular, and the stream stops when I leave the app (confirmed with `GET /printers/{id}/camera/status` or Bambuddy's logs).
 
 ### Phase 2 — Printer actions + Queue
+
+**Status (Dec 20, 2026):** built. Every action was exercised in mock mode in a phone-size headless Chrome (19 checks: pause/resume, hold-to-stop, light, plate clear, move to top, touch drag, FarmLoop on a batch, held start with the filament prompt, cancel, delete, Done list, skipped-jobs banner). Against my Bambuddy, only read-only: the Queue and Done lists render my real jobs, with every command blocked in the browser. Waiting on the iPhone checklist in DEPLOY.md §8.
+
 - Pause/Resume/Stop, chamber light, plate-clear button.
 - Queue tab per §7.2, including FarmLoop toggle on pending items and reorder.
-- **Done when:** I can reorder, start now, cancel, and flip FarmLoop on a queued item from my phone.
+- **Done when:** I can reorder, start a held job, cancel, and flip FarmLoop on a queued item from my phone. ("Start now" turned out to mean "skip the preheat" in Bambuddy, §5.3.)
 
 ### Phase 3 — New print + FarmLoop loop
+
+**Status (Dec 20, 2026):** built. In mock mode in a phone-size headless Chrome (20 checks): library list with search, sort, folders, "needs slicing" and "sliced for another model"; multi-plate pick; filament auto-match and manual tray picks; FarmLoop on by default and remembered per printer; the three warnings; copies, top of queue; queueing jumps to the Queue tab with the new job highlighted; upload of a sliced file continues, an STL doesn't. Against my Bambuddy, read-only: my 15 library files list with thumbnails, Benchy's white PLA matches the yellow PLA in A3 (the tray Bambuddy itself picked), and no warnings show because my settings are now right. Waiting on the 2-copy FarmLoop test in DEPLOY.md §9.
+
 - §7.3 flow from the library and phone upload (sliced `.3mf` only), AMS mapping, quantity/batches.
 - FarmLoop defaults, both-flags behavior and setting warnings from §6.
 - **Done when:** I can queue a 2-copy FarmLoop job from my phone and both copies print with the plate pushed off in between, no manual confirmation.
 
 ### Phase 4 — Polish
-- Slicing flow for STL and unsliced 3MF (and STEP when Bambuddy supports it), including the preset step (§7.3).
+
+**Status (Dec 20, 2026):** built. In mock mode (15 checks): an STL and an unsliced 3MF go through the slice step with the right defaults, a loaded spool sets its preset, progress shows, the sliced file carries on through the usual steps, a failed slice explains itself, the plate check reads "looks empty" or explains that calibration is missing. Against my Bambuddy, read-only: my STL gets *Bambu Lab P2S 0.4 nozzle*, *0.20mm Standard @BBL P2S* and the preset for the spool in use; my unsliced P2S_Final asks for its plate, then offers "Use the file's own settings" (on). Notifications: [NOTIFICATIONS.md](NOTIFICATIONS.md) recommends **Notify!** (Live Activities), with ntfy for photos. Shortcuts: [SHORTCUTS.md](SHORTCUTS.md). Waiting on the checklist in DEPLOY.md §10.
+
+How the slice step picks presets (ported from Bambuddy's `slicePresetPicker.ts`, compatibility simplified to `compatible_printers` plus the "@BBL <model>" in the name):
+- **Printer:** the one the 3MF was made with, else "Bambu Lab <model> <nozzle> nozzle".
+- **Process:** the 3MF's own if it fits the printer, else the compatible one nearest 0.20 mm (preferring "Standard" on a tie, where Bambuddy takes the first alphabetically).
+- **Filament:** per project slot, the right material on the right printer, nearest colour, higher tier. An STL's single slot takes the spool in use, by Bambu's naming ("Bambu PLA Basic @BBL P2S", "Generic PETG @BBL P2S").
+- **"Use the file's own settings":** offered and on when a 3MF was made for the chosen printer preset.
+
+- Slicing flow for STL and unsliced 3MF, including the preset step (§7.3). STEP shows why it can't be sliced.
 - Camera plate check before starting a FarmLoop job.
 - **Notifications:** use Bambuddy's built-in providers instead of building Web Push, which would need a server with signing keys (VAPID) and contradicts "no backend beyond nginx". Bambuddy supports ntfy, Pushover, Bark, Telegram, Gotify and others, plus **Notify!**, an iOS app with Live Activities and Lock Screen widgets. Recommend one and document the setup; note that iOS opens notification links in Safari, not in the home-screen app.
 - iOS Shortcut ideas (e.g. "What's my printer doing?"): research only. Start from the webhook endpoints in §5.6 and the Cloudflare service-token requirement noted there.
@@ -361,5 +387,5 @@ Stop after each phase for me to test on my iPhone.
 - Final hostname (placeholder: `print.jaystoltzfus.com`).
 - Repo name, and whether it's public or private (decides whether the VM pulls an image from GHCR, which needs a token for a private repo, or builds from git).
 - How `cloudflared` runs on the VM: on the host, in a host-network container, or in a bridge-network container (decides the Tunnel target, §3.4).
-- Bambuddy's app setting "require plate clear": currently on or off? (Needs to be **on**, §6.)
-- The P2S's own plate-clear setting: is it "follow app setting"? (Needs to be, §6.)
+- ~~Bambuddy's app setting "require plate clear"~~: **on** (checked Dec 20, 2026).
+- ~~The P2S's own plate-clear setting~~: **follows the app setting** (override `null`, checked Dec 20, 2026).
