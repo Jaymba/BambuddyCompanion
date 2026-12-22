@@ -59,6 +59,8 @@ export interface PlatesResponse {
   /** Printer and process presets an unsliced Bambu Studio project was set up with. */
   embedded_printer?: string | null
   embedded_process?: string | null
+  /** The printer's build volume in mm, when the file records it. */
+  build_volume?: { x: number; y: number; z: number } | null
 }
 
 /** A filament slot a plate prints with, from GET /library/files/{id}/filament-requirements. */
@@ -142,4 +144,43 @@ export interface PlateCheckResult {
   failure_reason: string | null
   light_warning: boolean
   debug_image_url?: string
+}
+
+// ---- AMS tab ------------------------------------------------------------------
+
+/** GET /printers/{id}/ams-labels: names you gave AMS units in Bambuddy, keyed by unit id. */
+export type AmsLabels = Record<string, string>
+
+/** A spool bound to an AMS slot, from Bambuddy's inventory or Spoolman. */
+export interface SlotMaterial {
+  ams_id: number
+  tray_id: number
+  global_tray_id: number
+  remaining_g: number | null
+  spool: {
+    brand?: string | null
+    material?: string | null
+    subtype?: string | null
+    color_name?: string | null
+    rgba?: string | null
+  } | null
+}
+
+/**
+ * GET /printers/{id}/inventory-remain. Declared without a response model;
+ * shape from backend/app/api/routes/printers.py, checked against 1.4.0.
+ */
+export interface InventoryRemain {
+  /** Grams left, by global tray id, for loaded slots bound to a spool. */
+  inventory_remain_g: Record<string, number>
+  /** Every binding, loaded or not. */
+  slot_materials: SlotMaterial[]
+}
+
+/** Bambuddy's AMS humidity and temperature thresholds (Settings), with its defaults. */
+export interface AmsThresholds {
+  humidityGood: number
+  humidityFair: number
+  tempGood: number
+  tempFair: number
 }

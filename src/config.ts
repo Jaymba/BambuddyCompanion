@@ -33,5 +33,16 @@ export const QUEUE_REFRESH_MS = 30_000
 /** …and while the Queue tab is open. */
 export const QUEUE_REFRESH_FAST_MS = 8_000
 
+/**
+ * Limits of this printer setup, checked before a print is queued (warnings
+ * only). Prints taller than `maxHeightMm`, or reaching within
+ * `sideClearanceMm` of the bed's left or right edge (the plate clips), are
+ * flagged.
+ */
+export const PRINT_LIMITS = {
+  maxHeightMm: 190,
+  sideClearanceMm: 5,
+} as const
+
 /** How long Stop has to be held down before it fires. */
 export const HOLD_TO_CONFIRM_MS = 1_200

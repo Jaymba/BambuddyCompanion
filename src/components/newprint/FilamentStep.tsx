@@ -9,7 +9,7 @@ function Swatch({ color, size = 'size-6' }: { color: string | undefined; size?: 
   return (
     <span
       aria-hidden
-      className={`${size} shrink-0 rounded-full border ${color ? 'border-black/20' : 'border-dashed border-muted'}`}
+      className={`${size} shrink-0 rounded-full border ${color ? 'border-text/25' : 'border-dashed border-muted'}`}
       style={color ? { backgroundColor: color } : undefined}
     />
   )

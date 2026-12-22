@@ -1,5 +1,13 @@
 import type { AmsTray, PrinterStatus } from '../../api/types'
-import { amsUnitLabel, globalTrayId, isEmptyTray, trayColor, trayRemain } from '../../lib/trays'
+import {
+  amsUnitLabel,
+  globalTrayId,
+  isEmptyTray,
+  isTrayInUse,
+  trayColor,
+  trayName,
+  trayRemain,
+} from '../../lib/trays'
 import { Card } from '../Card'
 
 /** Every AMS tray and the external spool, with the tray in use highlighted. */
@@ -24,12 +32,8 @@ export function AmsStrip({ status }: { status: PrinterStatus }) {
                   <TrayChip
                     key={tray.id}
                     tray={tray}
-                    name={
-                      unit.tray.length > 1
-                        ? `${amsUnitLabel(unit)}${tray.id + 1}`
-                        : amsUnitLabel(unit)
-                    }
-                    inUse={status.tray_now === globalId}
+                    name={trayName(unit, tray.id)}
+                    inUse={isTrayInUse(status.tray_now, globalId)}
                   />
                 )
               })}
@@ -45,7 +49,8 @@ export function AmsStrip({ status }: { status: PrinterStatus }) {
                   key={tray.id}
                   tray={tray}
                   name="Ext"
-                  inUse={status.tray_now === tray.id}
+                  inUse={isTrayInUse(status.tray_now, tray.id)}
+                  external
                 />
               ))}
             </ul>
@@ -56,10 +61,21 @@ export function AmsStrip({ status }: { status: PrinterStatus }) {
   )
 }
 
-function TrayChip({ tray, name, inUse }: { tray: AmsTray; name: string; inUse: boolean }) {
+function TrayChip({
+  tray,
+  name,
+  inUse,
+  external = false,
+}: {
+  tray: AmsTray
+  name: string
+  inUse: boolean
+  /** No sensor on the external spool: its `remain` means nothing. */
+  external?: boolean
+}) {
   const empty = isEmptyTray(tray)
   const color = empty ? null : trayColor(tray.tray_color)
-  const remain = empty ? null : trayRemain(tray)
+  const remain = empty || external ? null : trayRemain(tray)
   const material = empty ? 'Empty' : (tray.tray_type ?? '')
   const detail = tray.tray_sub_brands || material
 
@@ -72,7 +88,7 @@ function TrayChip({ tray, name, inUse }: { tray: AmsTray; name: string; inUse: b
     >
       <span
         aria-hidden
-        className={`size-6 rounded-full border ${color ? 'border-black/20' : 'border-dashed border-muted'}`}
+        className={`size-6 rounded-full border ${color ? 'border-text/25' : 'border-dashed border-muted'}`}
         style={color ? { backgroundColor: color } : undefined}
       />
       <span className={`w-full truncate text-xs font-medium ${empty ? 'text-muted' : ''}`}>

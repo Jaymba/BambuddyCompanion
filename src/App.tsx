@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { usePrinters } from './api/queries'
 import { AboutSheet } from './components/AboutSheet'
+import { AmsView } from './components/ams/AmsView'
 import { Card } from './components/Card'
 import { ComingSoon } from './components/ComingSoon'
 import { Header } from './components/Header'
@@ -25,11 +26,13 @@ export default function App() {
   const printers = usePrinters()
   const [tab, setTab] = useState<Tab>('printer')
   const [aboutOpen, setAboutOpen] = useState(false)
-  // Kept mounted once opened, so a half-finished new print survives a look at the camera.
-  const [newOpened, setNewOpened] = useState(false)
-  /** A file to start the New tab with (Print… in the Library); the key restarts the steps. */
+  /**
+   * A print being set up from the Library (Print…). It takes the Library tab's
+   * place until it's queued or cancelled, and stays mounted on other tabs so a
+   * half-finished print survives a look at the camera. The key restarts the steps.
+   */
   const [printSeed, setPrintSeed] = useState<{ file: LibraryFile; key: number } | null>(null)
-  /** The job just queued from the New tab, highlighted in the queue for a moment. */
+  /** The job just queued, highlighted in the queue for a moment. */
   const [highlightId, setHighlightId] = useState<number | null>(null)
 
   useEffect(() => {
@@ -45,13 +48,19 @@ export default function App() {
 
   if (sessionExpired) return <SessionExpired />
 
-  const showTab = (next: Tab) => {
-    if (next === 'new') setNewOpened(true)
-    setTab(next)
-  }
-
   const list = printers.data ?? []
   const printer = list.find((p) => p.id === storedPrinterId) ?? list[0]
+  const noPrinter = printers.isPending ? (
+    <p className="text-center text-muted">Connecting to Bambuddy…</p>
+  ) : printers.isError ? (
+    <Card title="Bambuddy" tone="danger">
+      <p className="text-muted">{printers.error.message}</p>
+    </Card>
+  ) : (
+    <ComingSoon title="No printers">
+      Bambuddy has no printers yet. Add one in Bambuddy, then come back.
+    </ComingSoon>
+  )
 
   return (
     <div className="min-h-dvh">
@@ -65,47 +74,41 @@ export default function App() {
       <main className="px-safe pb-tabbar mx-auto max-w-xl space-y-4 pt-4">
         <OfflineBanner />
         {tab === 'printer' &&
-          (printer ? (
-            <PrinterView key={printer.id} printer={printer} />
-          ) : printers.isPending ? (
-            <p className="text-center text-muted">Connecting to Bambuddy…</p>
-          ) : printers.isError ? (
-            <Card title="Bambuddy" tone="danger">
-              <p className="text-muted">{printers.error.message}</p>
-            </Card>
-          ) : (
-            <ComingSoon title="No printers">
-              Bambuddy has no printers yet. Add one in Bambuddy, then come back.
-            </ComingSoon>
-          ))}
+          (printer ? <PrinterView key={printer.id} printer={printer} /> : noPrinter)}
         {tab === 'queue' && <QueueView highlightId={highlightId} />}
         {tab === 'library' && (
-          <LibraryView
-            printerModel={printer?.model ?? null}
-            onPrint={(file) => {
-              setPrintSeed({ file, key: Date.now() })
-              showTab('new')
-            }}
-          />
-        )}
-        {newOpened && printer && (
-          <div hidden={tab !== 'new'}>
-            <NewPrintView
-              key={printSeed?.key ?? 'new'}
-              initialFile={printSeed?.file ?? null}
-              printers={list}
-              defaultPrinterId={printer.id}
-              onQueued={(id) => {
-                setHighlightId(id)
-                setTab('queue')
+          // Kept mounted under a print being set up, so Cancel returns to the same folder.
+          <div hidden={printSeed !== null}>
+            <LibraryView
+              printerModel={printer?.model ?? null}
+              onPrint={(file) => {
+                setPrintSeed({ file, key: Date.now() })
+                window.scrollTo(0, 0)
               }}
             />
           </div>
         )}
+        {printSeed && printer && (
+          <div hidden={tab !== 'library'}>
+            <NewPrintView
+              key={printSeed.key}
+              file={printSeed.file}
+              printers={list}
+              defaultPrinterId={printer.id}
+              onQueued={(id) => {
+                setPrintSeed(null)
+                setHighlightId(id)
+                setTab('queue')
+              }}
+              onClose={() => setPrintSeed(null)}
+            />
+          </div>
+        )}
+        {tab === 'ams' && (printer ? <AmsView key={printer.id} printer={printer} /> : noPrinter)}
       </main>
 
       <Toasts />
-      <TabBar tab={tab} onChange={showTab} />
+      <TabBar tab={tab} onChange={setTab} />
       <AboutSheet open={aboutOpen} onClose={() => setAboutOpen(false)} />
     </div>
   )

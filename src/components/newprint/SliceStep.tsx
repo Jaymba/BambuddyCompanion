@@ -361,7 +361,7 @@ function PresetRow({
         {swatch && (
           <span
             aria-hidden
-            className="size-4 shrink-0 rounded-full border border-black/20"
+            className="size-4 shrink-0 rounded-full border border-text/25"
             style={{ backgroundColor: swatch }}
           />
         )}

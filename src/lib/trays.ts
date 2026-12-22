@@ -61,3 +61,37 @@ export function isEmptyTray(tray: AmsTray): boolean {
 export function trayRemain(tray: AmsTray): number | null {
   return tray.remain >= 0 && tray.remain <= 100 ? tray.remain : null
 }
+
+/** "A1"… as on the printer's screen; just the unit's label for a one-tray AMS-HT. */
+export function trayName(unit: Pick<AmsUnit, 'id' | 'is_ams_ht' | 'tray'>, slot: number): string {
+  return unit.tray.length > 1 ? `${amsUnitLabel(unit)}${slot + 1}` : amsUnitLabel(unit)
+}
+
+/** Whether the printer reports this global tray as loaded. 255 means nothing is. */
+export function isTrayInUse(trayNow: number | null | undefined, globalId: number): boolean {
+  return trayNow !== 255 && trayNow === globalId
+}
+
+// The AMS model, from the module name Bambuddy reads off the printer
+// (backend/app/services/bambu_mqtt.py, _AMS_MODULE_PREFIXES).
+const AMS_MODELS: Record<string, string> = {
+  ams: 'AMS',
+  ams_f1: 'AMS Lite',
+  n3f: 'AMS 2 Pro',
+  n3s: 'AMS HT',
+  n10a: 'AMS 3H',
+  n11a: 'AMS 3P',
+}
+
+/** "AMS 2 Pro", or null when the printer hasn't said. */
+export function amsModelName(
+  unit: Pick<AmsUnit, 'id' | 'module_type' | 'ams_type' | 'is_ams_ht'>,
+): string | null {
+  const byModule = unit.module_type ? AMS_MODELS[unit.module_type] : undefined
+  if (byModule) return byModule
+  const kind = unitAmsType(unit.id, unit.ams_type)
+  if (kind === AMS_TYPE.ZMULTI_A) return 'AMS 3H'
+  if (kind === AMS_TYPE.ZMULTI_B) return 'AMS 3P'
+  if (kind === AMS_TYPE.N3S || unit.is_ams_ht) return 'AMS HT'
+  return null
+}

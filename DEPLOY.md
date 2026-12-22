@@ -155,10 +155,11 @@ These send real commands to the printer. Try them with a short test print.
 
 ## 9. Phase 3 checklist (new print and FarmLoop)
 
-1. **Pick a file.** **New** lists the library, newest first, with **Most
-   printed**, search and folders.
+1. **Pick a file.** Prints start in **Library**: tap a file, then **Print…**.
+   The print steps take the Library tab's place; **Back** on the first step or
+   **Cancel** returns to the same folder.
 2. **Upload.** **Upload from phone** with a sliced `.gcode.3mf` from the Files
-   app: it uploads and goes straight on to the next step.
+   app: it uploads and opens its details, ready for **Print…**.
 3. **Filament.** Each filament the file needs shows the tray it'll use. Tap one
    to pick another tray; a different colour or material is flagged.
 4. **The real test, a 2-copy FarmLoop job.** Pick a short print, set **Copies**
@@ -169,9 +170,14 @@ These send real commands to the printer. Try them with a short test print.
    If the second copy doesn't start on its own, don't change anything yet: note
    what the Printer tab says and what Bambuddy's queue shows (PLAN §6).
 
+5. **Print size guard.** On the review, the print's size is shown. A file taller than the
+   height limit, or reaching within the side clearance of the left or right edge of the bed
+   (`PRINT_LIMITS` in `src/config.ts`), shows a red warning and **Queue anyway**.
+
 ## 10. Phase 4 checklist (slicing, plate check, notifications)
 
-1. **Slice an STL.** **New** → pick an STL (marked _Needs slicing_). The
+1. **Slice an STL.** **Library** → an STL (marked _Needs slicing_) →
+   **Slice and print…**. The
    defaults should be your printer's preset (_Bambu Lab <model> 0.4 nozzle_ for
    the standard nozzle), the _0.20mm Standard_ process for it, and the preset
    for the spool you'll print with; tap a row to change it. Set **Plate** to
@@ -193,12 +199,26 @@ These send real commands to the printer. Try them with a short test print.
    folder; the breadcrumb at the top takes you back.
 2. **Details.** Tap a file: its time, filament, print history and, for a
    multi-plate file, its plates.
-3. **Print from here.** **Print…** opens **New** with the file already chosen.
+3. **Print from here.** **Print…** opens the print steps with the file already
+   chosen.
 4. **Tidy up.** Rename a file, move it to another folder, and delete one you
    don't need. Deleted files go to Bambuddy's trash: check they're there in
    Bambuddy's library.
 5. **Upload into a folder.** Open a folder, **Upload from phone**: the file
    lands in that folder.
+
+## 12. AMS tab checklist
+
+1. **Units.** **AMS** shows each AMS by its letter (and the name you gave it in
+   Bambuddy), its model, and its humidity and temperature, worded against the
+   thresholds in Bambuddy's settings.
+2. **Slots.** Each slot shows its filament, the colour name and brand when a
+   spool from Bambuddy's inventory (or Spoolman) is assigned to it, what's left
+   (percent from the RFID tag, grams from the inventory), and its nozzle and
+   drying temperatures. The slot the printer is using says **In use**.
+3. **Live.** During a print, the percent on the slot in use goes down without
+   reloading. Start drying on the AMS (on the printer or in Bambuddy): a
+   _Drying_ line with the time left appears.
 
 ## Updating Bambuddy Go
 
@@ -247,15 +267,16 @@ When you see that notice, on your development machine:
 4. `npm run dev` and go through the main screens against the real Bambuddy.
 5. Commit, push, and update the server as above.
 
-Three pieces copy Bambuddy's own logic, so a change there won't show up as a
-type error. If matching or slicing starts behaving differently from Bambuddy's
-own pages, compare these with Bambuddy's current versions:
+Four pieces copy Bambuddy's own logic, so a change there won't show up as a
+type error. If matching, slicing or the AMS tab starts behaving differently
+from Bambuddy's own pages, compare these with Bambuddy's current versions:
 
-| In this app                | Copied from Bambuddy's frontend                                        |
-| -------------------------- | ---------------------------------------------------------------------- |
-| `src/lib/filamentMatch.ts` | `hooks/useFilamentMapping.ts`, `utils/amsHelpers.ts` (filament → tray) |
-| `src/lib/slicePresets.ts`  | `utils/slicePresetPicker.ts`, `utils/slicerPrinterMatch.ts` (presets)  |
-| `src/lib/trays.ts`         | `utils/trayIds.ts` (AMS tray numbering)                                |
+| In this app                | Copied from Bambuddy                                                                                   |
+| -------------------------- | ------------------------------------------------------------------------------------------------------ |
+| `src/lib/filamentMatch.ts` | `frontend/src/hooks/useFilamentMapping.ts`, `utils/amsHelpers.ts` (filament → tray)                    |
+| `src/lib/slicePresets.ts`  | `frontend/src/utils/slicePresetPicker.ts`, `utils/slicerPrinterMatch.ts` (presets)                     |
+| `src/lib/trays.ts`         | `frontend/src/utils/trayIds.ts` (tray numbering); AMS models from `backend/app/services/bambu_mqtt.py` |
+| `src/lib/ams.ts`           | `frontend/src/api/client.ts` (AMS status and drying codes), `pages/PrintersPage.tsx` (thresholds)      |
 
 ## Updating the app's libraries
 

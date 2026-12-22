@@ -8,8 +8,10 @@ import type { HttpMethod, RequestOptions, Transport } from '../transport'
 import type { PrinterStatus, SocketMessage } from '../types'
 import { handleMockCommand, mockHistory, mockLibraryGet, mockUpload } from './commands'
 import {
+  mockAmsLabels,
   mockArchives,
   mockBatches,
+  mockInventoryRemain,
   mockPrinters,
   mockQueue,
   mockStatus,
@@ -53,6 +55,9 @@ export const mockTransport: Transport = {
     if (path === '/queue/history') return structuredClone(mockHistory(options?.query)) as T
     if (path === '/queue/batches') return structuredClone(mockBatches) as T
     if (path === '/archives/last-per-printer') return structuredClone(mockArchives) as T
+    if (path === `/printers/${id}/ams-labels`) return structuredClone(mockAmsLabels) as T
+    if (path === `/printers/${id}/inventory-remain`)
+      return structuredClone(mockInventoryRemain) as T
     const library = mockLibraryGet(path, options?.query)
     if (library !== undefined) return structuredClone(library) as T
     throw new ApiError(404, `[mock] No fixture for GET ${path}`)

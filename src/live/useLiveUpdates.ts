@@ -13,6 +13,17 @@ function changesQueue(type: string): boolean {
   return PRINT_EVENTS.has(type) || type.startsWith('queue_item_')
 }
 
+/** Spool inventory and slot assignments (Bambuddy's inventory or Spoolman), shown on the AMS tab. */
+function changesInventory(type: string): boolean {
+  return (
+    PRINT_EVENTS.has(type) ||
+    type === 'inventory_changed' ||
+    type === 'spool_usage_logged' ||
+    type.startsWith('spool_assignment_') ||
+    type === 'spool_auto_assigned'
+  )
+}
+
 function changesArchives(type: string): boolean {
   return PRINT_EVENTS.has(type) || type.startsWith('archive_')
 }
@@ -47,6 +58,9 @@ export function useLiveUpdates(): void {
       if (changesArchives(message.type)) {
         void queryClient.invalidateQueries({ queryKey: queryKeys.lastArchives })
       }
+      if (changesInventory(message.type)) {
+        void queryClient.invalidateQueries({ queryKey: queryKeys.inventoryAll })
+      }
       if (message.type === 'library_files_changed') {
         void queryClient.invalidateQueries({ queryKey: queryKeys.libraryAll })
       }
@@ -57,6 +71,7 @@ export function useLiveUpdates(): void {
       void queryClient.invalidateQueries({ queryKey: queryKeys.printerStatusAll })
       void queryClient.invalidateQueries({ queryKey: queryKeys.queueAll })
       void queryClient.invalidateQueries({ queryKey: queryKeys.lastArchives })
+      void queryClient.invalidateQueries({ queryKey: queryKeys.inventoryAll })
     })
 
     const onVisibilityChange = () => {

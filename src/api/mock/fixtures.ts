@@ -12,8 +12,8 @@ import type {
 // Fixture data for `npm run dev:mock`. Shapes follow a real P2S on Bambuddy
 // 1.4.0. Only the fields the UI reads are filled in, hence the casts.
 //
-// Add `?scenario=` idle, plate, failed, offline, farmloop-off, slice-fail or
-// plate-uncalibrated to the URL to see other states.
+// Add `?scenario=` idle, plate, failed, offline, farmloop-off, slice-fail,
+// plate-uncalibrated or drying to the URL to see other states.
 
 export const mockVersion: BambuddyVersion = { version: '1.4.0-mock', repo: 'maziggy/bambuddy' }
 
@@ -29,13 +29,25 @@ export const mockPrinters: Printer[] = [
   } as unknown as Printer,
 ]
 
-const tray = (id: number, type: string, color: string, remain: number, subBrand = '') => ({
+const tray = (
+  id: number,
+  type: string,
+  color: string,
+  remain: number,
+  subBrand = '',
+  temps: { nozzle?: [number, number]; dry?: [number, number] } = {},
+) => ({
   id,
   tray_type: type,
   tray_color: color,
   tray_sub_brands: subBrand,
   remain,
   exists: type !== '',
+  // Strings, as Bambuddy's WebSocket sends these (REST sends numbers).
+  nozzle_temp_min: temps.nozzle ? String(temps.nozzle[0]) : null,
+  nozzle_temp_max: temps.nozzle ? String(temps.nozzle[1]) : null,
+  drying_temp: temps.dry ? String(temps.dry[0]) : null,
+  drying_time: temps.dry ? String(temps.dry[1]) : null,
 })
 
 /** Mutable so the mock socket can advance the print over time. */
@@ -81,18 +93,26 @@ export const mockStatus = {
     {
       id: 0,
       humidity: 23,
+      temp: 25.1,
       is_ams_ht: false,
       ams_type: 3,
+      module_type: 'n3f',
+      dry_time: 0,
+      dry_countdown_stalled: false,
+      dry_filament: null,
+      dry_target_temp: null,
       tray: [
-        tray(0, 'PLA', 'D02727FF', 92, 'PLA Silk+'),
-        tray(1, 'PETG', '161616FF', -1),
-        tray(2, 'PLA', 'FEC600FF', 97, 'PLA Basic'),
+        tray(0, 'PLA', 'D02727FF', 92, 'PLA Silk+', { nozzle: [190, 240], dry: [55, 8] }),
+        tray(1, 'PETG', '161616FF', -1, '', { nozzle: [220, 270], dry: [0, 0] }),
+        tray(2, 'PLA', 'FEC600FF', 18, 'PLA Basic', { nozzle: [190, 230], dry: [55, 8] }),
         tray(3, '', '00000000', -1),
       ],
     },
   ],
-  vt_tray: [tray(254, 'TPU', '161616FF', 0)],
+  vt_tray: [tray(254, 'TPU', '161616FF', 0, '', { nozzle: [200, 250] })],
   tray_now: 2,
+  ams_status_main: 0,
+  ams_filament_backup: true,
 } as unknown as PrinterStatus
 
 const minutesAgo = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString()
@@ -360,6 +380,54 @@ export const mockSettings = {
 if (new URLSearchParams(window.location.search).get('scenario') === 'farmloop-off') {
   mockSettings.require_plate_clear = false
   mockSettings.gcode_snippets = '{}'
+}
+
+// ---- AMS tab -----------------------------------------------------------------
+
+/** GET /printers/1/ams-labels. */
+export const mockAmsLabels: Record<string, string> = {}
+
+/** GET /printers/1/inventory-remain: spools bound to A1 and A3 (not the PETG). */
+export const mockInventoryRemain = {
+  inventory_remain_g: { '0': 920, '2': 176.4 },
+  slot_materials: [
+    {
+      ams_id: 0,
+      tray_id: 0,
+      global_tray_id: 0,
+      remaining_g: 920,
+      spool: { brand: 'Bambu Lab', material: 'PLA', subtype: 'Silk+', color_name: 'Candy Red' },
+    },
+    {
+      ams_id: 0,
+      tray_id: 2,
+      global_tray_id: 2,
+      remaining_g: 176.4,
+      spool: {
+        brand: 'Bambu Lab',
+        material: 'PLA',
+        subtype: 'Basic',
+        color_name: 'Sunflower Yellow',
+      },
+    },
+  ],
+}
+
+/**
+ * `?scenario=drying`: the AMS drying, a little humid, changing filament, and
+ * named in Bambuddy.
+ */
+if (new URLSearchParams(window.location.search).get('scenario') === 'drying') {
+  const unit = (mockStatus as unknown as { ams: Record<string, unknown>[] }).ams[0]
+  Object.assign(unit, {
+    humidity: 48,
+    temp: 41.5,
+    dry_time: 192,
+    dry_filament: 'PLA',
+    dry_target_temp: 55,
+  })
+  Object.assign(mockStatus, { ams_status_main: 1, tray_now: 255, ams_filament_backup: false })
+  mockAmsLabels['0'] = 'Workshop'
 }
 
 // ---- Slicer presets (Phase 4): a small slice of Bambu's standard set --------------

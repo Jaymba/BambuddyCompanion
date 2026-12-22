@@ -5,6 +5,7 @@ import { isSliced } from '../../lib/farmLoop'
 import { formatSeconds, formatWhen, libraryFileName, parseServerDate } from '../../lib/format'
 import { canPrint, formatFileSize, isStep } from '../../lib/library'
 import { useNow } from '../../lib/useNow'
+import { PrintSizeCheck } from '../PrintSizeCheck'
 import { Thumb } from '../Thumb'
 import { buttonStyles } from '../ui/buttons'
 import { Sheet } from '../ui/Sheet'
@@ -85,10 +86,23 @@ function Details({
     ],
   ]
   const plateList = plates.data?.is_multi_plate ? plates.data.plates : []
+  // The size check reads the sliced G-code, so only for a sliced single-plate file.
+  const sizePlate =
+    sliced && plates.data && !plates.data.is_multi_plate
+      ? (plates.data.plates[0]?.index ?? null)
+      : undefined
 
   return (
     <div className="space-y-4">
       <Thumb src={libraryThumbnailUrl(file.id)} className="mx-auto h-44 w-full max-w-xs" />
+
+      {sizePlate !== undefined && (
+        <PrintSizeCheck
+          fileId={file.id}
+          plateIndex={sizePlate}
+          bedWidth={plates.data?.build_volume?.x ?? null}
+        />
+      )}
 
       <dl className="divide-y divide-line rounded-2xl border border-line bg-surface-2/40 px-4">
         {rows
@@ -120,7 +134,7 @@ function Details({
               >
                 <span
                   aria-hidden
-                  className="size-3.5 rounded-full border border-black/20"
+                  className="size-3.5 rounded-full border border-text/25"
                   style={{ backgroundColor: f.color || 'transparent' }}
                 />
                 {f.type || 'Any'}

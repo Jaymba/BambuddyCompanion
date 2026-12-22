@@ -10,7 +10,7 @@ A mobile-first PWA for checking on and running my Bambu P2S from my phone, built
 
 1. **Printer view** — live camera, progress, time left, layer, temperatures, AMS slots, door state, errors.
 2. **Queue view** — see what's queued, printing and finished; reorder, start now, cancel; turn FarmLoop on/off per job.
-3. **New print** — pick a file from the Bambuddy library (or upload one from the phone), choose plate, filament slots, quantity and options, and queue it.
+3. **New print** — pick a file in the Library tab (or upload one from the phone), choose plate, filament slots, quantity and options, and queue it.
 4. **FarmLoop** — easy to switch on, on by default, and set up so a multi-copy job actually loops without stopping for plate confirmation.
 5. Feels like a native app on iPhone: installable to the home screen, fast, thumb-friendly, works in portrait one-handed.
 
@@ -259,7 +259,7 @@ So in this app:
 
 ## 7. Screens
 
-Bottom tab bar: **Printer**, **Queue**, **Library**, **New** (Library added Dec 20, 2026; §7.4). Design for multiple printers (a compact printer switcher in the header that hides itself when there's only one), even though only the P2S exists today.
+Bottom tab bar: **Printer**, **Queue**, **Library**, **AMS** (Library added Dec 20, 2026, §7.4; on Dec 21, 2026 the **New** tab was replaced by **AMS**, §7.5, and printing now starts from **Print…** in the Library, §7.3). Design for multiple printers (a compact printer switcher in the header that hides itself when there's only one), even though only the P2S exists today.
 
 ### 7.1 Printer (home)
 
@@ -286,12 +286,16 @@ Bottom tab bar: **Printer**, **Queue**, **Library**, **New** (Library added Dec 
 
 ### 7.3 New print (step-by-step sheet)
 
-1. **Pick file** — Recent files first (sorted in the app, §5.4), then folder browsing, with thumbnails and search. "Upload from phone" button.
+Since Dec 21, 2026 there's no New tab: **Print…** (or **Slice and print…**) on a file in the Library opens these steps in the Library tab's place, from step 2. **Back** on the first step, or **Cancel**, returns to the same folder; queueing jumps to the Queue tab. The steps stay put while you look at another tab.
+
+1. **Pick file** — done in the Library (§7.4): folders, search, sort, upload. (Before Dec 21 this was the New tab's own first step, with Recent files first and search.)
    - **Phase 3 accepts sliced `.3mf` only.** STL and unsliced 3MF uploads go into the library but are shown as "needs slicing" until Phase 4. `.step/.stp` once Bambuddy supports slicing them.
 2. **Plate** — only if the 3MF has more than one plate; show plate thumbnails.
 3. **Filament** — from `filament-requirements`, show each required filament and auto-match to loaded AMS trays by type + color, using global tray IDs (§5.5). Let me change a match by tapping. Warn on mismatches.
 4. **Options** — Quantity stepper, **FarmLoop switch (default on)**, Start: "When printer is free" / "Top of queue" / "Hold (manual start)". Collapsed "Advanced": bed leveling, flow calibration, timelapse, require previous success.
 5. **Review & Queue** — summary card, one big button. After success, jump to the Queue tab with the new item highlighted.
+
+**Print size guard** (added on request): the review warns, and the button reads "Queue anyway", when the sliced plate is **taller than 190 mm** or reaches within **5 mm of the bed's left or right edge**, where the plate clips sit (X 5–251 mm on the P2S's 256 mm bed). Warnings only. The numbers are `PRINT_LIMITS` in `src/config.ts`. The size is read from the sliced 3MF with HTTP range requests (about 75 KB, not the whole file): the footprint from `Metadata/plate_<n>.json` (`bbox_all`, bed coordinates; objects only, so a brim, skirt or wipe tower isn't included) and the height from the G-code header's `; max_z_height:`. The Library's file details show the same check for a sliced single-plate file. Checked on my files (Dec 20, 2026): the 1 h 11 min P2S_Final is 254 mm wide, wider than the 246 mm between the clips.
 
 **Phase 4 slicing step:** if the file needs slicing, add a **preset step** (printer, process and filament presets, or use the file's embedded settings), start the slice job, show progress from `GET /slice-jobs/{job_id}`, then continue to step 2 with the sliced result.
 
@@ -304,8 +308,20 @@ Added on request after Phase 4: Bambuddy's file library on the phone.
 - Folders as a list with a breadcrumb (Library › MakerWorld › …), sub-folders first, then the folder's files. Search covers every folder and names each hit's folder. Sort: Recent, Most printed, Name.
 - **Upload from phone** puts the file in the folder you're in; **New folder** makes one there.
 - Tapping a file opens its details: kind (sliced for which printer, needs slicing, STEP), print time, filament, how often and when it was last printed, when it was added, folder, size, notes, the filaments by slot and the plates.
-- Actions: **Print…** opens the New tab with the file chosen (an unsliced one goes to the slice step), **Rename** (extension kept), **Move**, **Delete** (to Bambuddy's trash, says so).
-- The New tab's file picker and upload are the same components.
+- Actions: **Print…** opens the print steps with the file chosen (an unsliced one's button reads **Slice and print…** and goes to the slice step), **Rename** (extension kept), **Move**, **Delete** (to Bambuddy's trash, says so).
+
+### 7.5 AMS
+
+Added Dec 21, 2026, in place of the New tab. View only: no load, unload or drying controls.
+
+- One card per AMS unit: its letter and the name given to it in Bambuddy (`GET /printers/{id}/ams-labels`), its model from `module_type` (`ams` AMS, `ams_f1` AMS Lite, `n3f` AMS 2 Pro, `n3s` AMS HT, `n10a` AMS 3H, `n11a` AMS 3P; Bambuddy's `bambu_mqtt.py`), humidity and temperature worded Dry/Fair/Too humid and Good/Warm/Hot against Bambuddy's `ams_humidity_good/fair` and `ams_temp_good/fair` settings (defaults 40/60 % and 28/35 °C). The AMS 3H's dryer readings when present.
+- Drying: `dry_time` is minutes left; when it's over 0 a _Drying_ line shows the filament, target and time left. `dry_countdown_stalled` reads as "set but not running", as Bambuddy shows it.
+- One row per slot: filament (`tray_sub_brands`, else `tray_type`), percent left from the RFID tag (`remain`, -1 means unknown), and the colour name, brand and grams left of the spool assigned to the slot in Bambuddy's inventory or Spoolman (`GET /printers/{id}/inventory-remain`, only for slots Bambuddy counts as loaded and assigned). Nozzle range and recommended drying from the tray. **In use** from `tray_now` (255 means nothing loaded).
+- The external spool has no sensor: its `remain` is ignored (it reads 0), here and in the Printer tab's strip.
+- `ams_status_main` 1/2/4 shows "Changing filament…", "Reading a spool's RFID tag…", "Calibrating…". A line under the cards says whether AMS filament backup is on.
+- Live with the printer status over the WebSocket. Spool grams refetch on Bambuddy's `inventory_changed`, `spool_usage_logged`, `spool_assignment_*`, `spool_auto_assigned` and print events, and every 60 s while the tab is open.
+- **WebSocket quirk:** status updates send the tray temperatures (`nozzle_temp_min/max`, `drying_temp`, `drying_time`) as strings (`"55"`, `"0"`), REST as numbers. The app converts them before use.
+- Not `status.ams_mapping`: despite its name it maps AMS units to nozzles, not a print's filaments to trays.
 
 ## 8. PWA & mobile details
 
@@ -400,6 +416,12 @@ How the slice step picks presets (ported from Bambuddy's `slicePresetPicker.ts`,
 ### Library tab (after Phase 4)
 
 **Status (Dec 20, 2026):** built (§7.4). In mock mode (18 checks): folders and breadcrumb, an empty folder, search across folders, details with plates and filaments, Print… into the New tab, rename, move, delete, upload into a folder, new folder. Phases 2–4 walkthroughs still pass (54 checks). Against my Bambuddy, read-only: the top level (MakerWorld, 8 files, plus 7 files), the MakerWorld folder and a file's details (PETG 13 g + TPU 3 g) are right. Waiting on DEPLOY.md §11.
+
+---
+
+### AMS tab, New tab removed (Dec 21, 2026)
+
+**Status (Dec 21, 2026):** built (§7.3, §7.5). In mock mode: the AMS tab (20 checks, including a `?scenario=drying` with a named, drying, humid AMS that's changing filament, and offline), and the earlier walkthroughs moved to start from the Library (Phase 2 19, Phase 3 17, Phase 4 15, Library 20, plate type 8, size guard 6). Against my Bambuddy, read-only: AMS 2 Pro at 16 % and 26.6 °C; A1 Candy Red PLA Silk+ 92 % / 920 g, A2 black PETG (no RFID), A3 Sunflower Yellow PLA Basic in use, A4 Blue TPU for AMS 100 % / 1.0 kg, external TPU; Print… on Benchy opens the filament step and Cancel returns to the Library. Waiting on DEPLOY.md §12.
 
 ---
 

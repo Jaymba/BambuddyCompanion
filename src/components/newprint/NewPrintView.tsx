@@ -2,25 +2,24 @@ import { useQueryClient } from '@tanstack/react-query'
 import { useCallback, useState } from 'react'
 import { useCreatePrint } from '../../api/actions'
 import { getLibraryFiles } from '../../api/endpoints'
-import { queryKeys, useFarmLoopSettings, usePlates } from '../../api/queries'
+import { queryKeys, useFarmLoopSettings, usePlates, usePrintSize } from '../../api/queries'
 import type { LibraryFile, Printer } from '../../api/types'
 import { farmLoopWarnings, isSliced } from '../../lib/farmLoop'
 import { libraryFileName } from '../../lib/format'
+import { DEFAULT_BED_WIDTH, limitWarnings } from '../../lib/printLimits'
 import { readStored, writeStored } from '../../lib/storage'
 import { buttonStyles } from '../ui/buttons'
 import { type Draft, newDraft, queueBody } from './draft'
 import { FilamentStep } from './FilamentStep'
-import { FileStep } from './FileStep'
 import { OptionsStep } from './OptionsStep'
 import { PlateStep } from './PlateStep'
 import { ReviewStep } from './ReviewStep'
 import { SliceStep } from './SliceStep'
 import { useFilamentPlan } from './useFilamentPlan'
 
-type Step = 'file' | 'plate' | 'slice' | 'filament' | 'options' | 'review'
+type Step = 'plate' | 'slice' | 'filament' | 'options' | 'review'
 
 const TITLES: Record<Step, string> = {
-  file: 'Pick a file',
   plate: 'Pick a plate',
   slice: 'Slice',
   filament: 'Filament',
@@ -34,27 +33,30 @@ const isBoolean = (value: unknown) => typeof value === 'boolean'
 const storedFarmLoop = (printerId: number) => readStored(`farmloop.${printerId}`, true, isBoolean)
 
 /**
- * The New tab (PLAN §7.3): file → plate → filament → options → review, with a
- * slice step for STL and unsliced 3MF (Phase 4). Once sliced, the new file
- * carries on through the usual steps.
+ * Printing a library file (PLAN §7.3), opened by Print… in the Library tab:
+ * plate → filament → options → review, with a slice step for STL and unsliced
+ * 3MF (Phase 4). Once sliced, the new file carries on through the usual steps.
  */
 export function NewPrintView({
+  file,
   printers,
   defaultPrinterId,
-  initialFile = null,
   onQueued,
+  onClose,
 }: {
+  /** The file chosen in the Library. */
+  file: LibraryFile
   printers: Printer[]
   defaultPrinterId: number
-  /** Start with this file chosen (Print… from the Library tab). */
-  initialFile?: LibraryFile | null
   onQueued: (queueItemId: number) => void
+  /** Back from the first step, or Cancel: return to the Library. */
+  onClose: () => void
 }) {
   const [draft, setDraft] = useState<Draft>(() => ({
     ...newDraft(defaultPrinterId, storedFarmLoop(defaultPrinterId)),
-    file: initialFile,
+    file,
   }))
-  const [step, setStep] = useState<Step>(initialFile ? 'plate' : 'file')
+  const [step, setStep] = useState<Step>('plate')
   const create = useCreatePrint()
   const settings = useFarmLoopSettings()
   const plates = usePlates(draft.file?.id ?? null)
@@ -68,9 +70,16 @@ export function NewPrintView({
   const plan = useFilamentPlan(draft.file?.id ?? null, plateId, draft.printerId, draft.manual)
   const printer = printers.find((p) => p.id === draft.printerId)
   const warnings = farmLoopWarnings(draft.farmLoop, settings.data, printer)
+  // Read on the review only, and only for a sliced file.
+  const printSize = usePrintSize(
+    step === 'review' && draft.file && isSliced(draft.file) ? draft.file.id : null,
+    plateId,
+  )
+  const sizeWarned =
+    !!printSize.data &&
+    limitWarnings(printSize.data, plates.data?.build_volume?.x ?? DEFAULT_BED_WIDTH).length > 0
 
   const steps: Step[] = [
-    'file',
     ...(isMultiPlate ? (['plate'] as const) : []),
     ...(needsSlicing ? (['slice'] as const) : (['filament', 'options', 'review'] as const)),
   ]
@@ -87,11 +96,6 @@ export function NewPrintView({
         writeStored(`farmloop.${next.printerId}`, changes.farmLoop)
       return next
     })
-  }
-
-  const pickFile = (file: LibraryFile) => {
-    change({ file, plate: null, manual: {} })
-    setStep('plate')
   }
 
   // The sliced file replaces the source, and the steps carry on from its plates.
@@ -122,6 +126,7 @@ export function NewPrintView({
 
   const go = (direction: 1 | -1) => {
     const position = steps.indexOf(current)
+    if (direction === -1 && position <= 0) return onClose()
     setStep(steps[Math.min(steps.length - 1, Math.max(0, position + direction))])
   }
 
@@ -132,53 +137,48 @@ export function NewPrintView({
         { mapping: plan.mapping, substitutesMaterial: plan.substitutesMaterial },
       ),
     )
-    const next = newDraft(draft.printerId, draft.farmLoop)
-    setDraft(next)
-    setStep('file')
     onQueued(created.id)
   }
 
   const canContinue =
     current === 'plate' ? plateId !== null : current === 'filament' ? !plan.loading : true
-  // While the plates load, 'plate' isn't in the list yet; it's still step 2.
-  const position = current === 'plate' && platesLoading ? 1 : steps.indexOf(current)
+  // While the plates load, 'plate' isn't in the list yet; it's still step 1.
+  const position = current === 'plate' && platesLoading ? 0 : steps.indexOf(current)
 
   return (
     <div className="space-y-4">
       <div className="flex items-center gap-2">
-        {current !== 'file' && (
-          <button
-            type="button"
-            onClick={() => go(-1)}
-            aria-label="Back"
-            className="-ml-2 flex size-11 shrink-0 items-center justify-center rounded-full text-accent active:bg-surface-2"
-          >
-            <svg
-              viewBox="0 0 24 24"
-              className="size-6"
-              fill="none"
-              stroke="currentColor"
-              aria-hidden
-            >
-              <path
-                d="M15 5l-7 7 7 7"
-                strokeWidth="2.2"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              />
-            </svg>
-          </button>
-        )}
-        <div className="min-w-0">
+        <button
+          type="button"
+          onClick={() => go(-1)}
+          aria-label="Back"
+          className="-ml-2 flex size-11 shrink-0 items-center justify-center rounded-full text-accent active:bg-surface-2"
+        >
+          <svg viewBox="0 0 24 24" className="size-6" fill="none" stroke="currentColor" aria-hidden>
+            <path
+              d="M15 5l-7 7 7 7"
+              strokeWidth="2.2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+          </svg>
+        </button>
+        <div className="min-w-0 flex-1">
           <h2 className="text-xl font-semibold">{TITLES[current]}</h2>
           <p className="truncate text-sm text-muted">
             Step {position + 1} of {steps.length}
-            {draft.file && current !== 'file' ? ` · ${libraryFileName(draft.file)}` : ''}
+            {draft.file ? ` · ${libraryFileName(draft.file)}` : ''}
           </p>
         </div>
+        <button
+          type="button"
+          onClick={onClose}
+          className="-mr-2 min-h-11 shrink-0 rounded-full px-3 font-medium text-accent active:bg-surface-2"
+        >
+          Cancel
+        </button>
       </div>
 
-      {current === 'file' && <FileStep printerModel={printer?.model ?? null} onPick={pickFile} />}
       {current === 'plate' &&
         (platesLoading ? (
           <p className="text-center text-muted">Reading the file…</p>
@@ -225,10 +225,11 @@ export function NewPrintView({
           printer={printer}
           plan={plan}
           warnings={warnings}
+          bedWidth={plates.data?.build_volume?.x ?? null}
         />
       )}
 
-      {current !== 'file' && current !== 'slice' && (
+      {current !== 'slice' && (
         <div
           className="sticky z-10 -mx-1 bg-gradient-to-t from-canvas via-canvas to-canvas/0 px-1 pt-4 pb-2"
           style={{ bottom: 'calc(4.5rem + env(safe-area-inset-bottom))' }}
@@ -242,9 +243,11 @@ export function NewPrintView({
             >
               {create.isPending
                 ? 'Queueing…'
-                : draft.quantity > 1
-                  ? `Queue ${draft.quantity} copies`
-                  : 'Add to queue'}
+                : sizeWarned
+                  ? 'Queue anyway'
+                  : draft.quantity > 1
+                    ? `Queue ${draft.quantity} copies`
+                    : 'Add to queue'}
             </button>
           ) : (
             <button

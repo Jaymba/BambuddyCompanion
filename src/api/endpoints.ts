@@ -1,7 +1,10 @@
 import { api } from './client'
 import type {
+  AmsLabels,
+  AmsThresholds,
   Archive,
   BambuddyVersion,
+  InventoryRemain,
   FarmLoopSettings,
   FilamentRequirementsResponse,
   LibraryFile,
@@ -154,6 +157,27 @@ export async function getFarmLoopSettings(): Promise<FarmLoopSettings> {
   }
   return { requirePlateClear: all.require_plate_clear === true, endGcodeByModel }
 }
+
+/**
+ * Bambuddy's AMS humidity and temperature thresholds, read from the same
+ * GET /settings/; only these four are kept. Defaults as Bambuddy's own UI.
+ */
+export async function getAmsThresholds(): Promise<AmsThresholds> {
+  const all = await api.get<Record<string, unknown>>('/settings/')
+  const read = (key: string, fallback: number) => Number(all[key]) || fallback
+  return {
+    humidityGood: read('ams_humidity_good', 40),
+    humidityFair: read('ams_humidity_fair', 60),
+    tempGood: read('ams_temp_good', 28),
+    tempFair: read('ams_temp_fair', 35),
+  }
+}
+
+export const getAmsLabels = (printerId: number) =>
+  api.get<AmsLabels>(`/printers/${printerId}/ams-labels`)
+
+export const getInventoryRemain = (printerId: number) =>
+  api.get<InventoryRemain>(`/printers/${printerId}/inventory-remain`)
 
 /** Uploads a file into a library folder (the top level for null). Bambuddy works out whether it's sliced. */
 export const uploadLibraryFile = (

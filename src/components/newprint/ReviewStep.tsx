@@ -4,6 +4,7 @@ import type { FarmLoopWarning } from '../../lib/farmLoop'
 import { formatSeconds, libraryFileName, printerName } from '../../lib/format'
 import { Badge } from '../queue/QueueCard'
 import { PlateCheck } from '../printer/PlateCheck'
+import { PrintSizeCheck } from '../PrintSizeCheck'
 import { Thumb } from '../Thumb'
 import type { Draft } from './draft'
 import type { useFilamentPlan } from './useFilamentPlan'
@@ -22,6 +23,7 @@ export function ReviewStep({
   printer,
   plan,
   warnings,
+  bedWidth,
 }: {
   draft: Draft
   plate: PlateInfo | undefined
@@ -29,6 +31,8 @@ export function ReviewStep({
   printer: Printer | undefined
   plan: ReturnType<typeof useFilamentPlan>
   warnings: FarmLoopWarning[]
+  /** Build width in mm, for the plate-clip check. */
+  bedWidth: number | null
 }) {
   const file = draft.file
   if (!file) return null
@@ -61,6 +65,8 @@ export function ReviewStep({
         </div>
       </div>
 
+      <PrintSizeCheck fileId={file.id} plateIndex={plate?.index ?? null} bedWidth={bedWidth} />
+
       <dl className="divide-y divide-line rounded-2xl border border-line bg-surface px-4">
         <Row label="Printer">{printer ? printerName(printer) : '–'}</Row>
         <Row label="Start">{START_TEXT[draft.start]}</Row>
@@ -80,7 +86,7 @@ export function ReviewStep({
                 <li key={m.slot_id} className="flex items-center gap-2">
                   <span
                     aria-hidden
-                    className="size-4 rounded-full border border-black/20"
+                    className="size-4 rounded-full border border-text/25"
                     style={{ backgroundColor: m.loaded?.color ?? 'transparent' }}
                   />
                   <span>

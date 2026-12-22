@@ -89,7 +89,7 @@ export function QueueCard({
             <span className="inline-flex items-center gap-1">
               <span
                 aria-hidden
-                className="size-3 rounded-full border border-black/20"
+                className="size-3 rounded-full border border-text/25"
                 style={{ backgroundColor: item.filament_color ?? 'transparent' }}
               />
               {item.filament_type}

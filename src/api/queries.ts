@@ -2,10 +2,14 @@ import { useInfiniteQuery, useQuery } from '@tanstack/react-query'
 import { QUEUE_REFRESH_FAST_MS, QUEUE_REFRESH_MS } from '../config'
 import { PREVIOUS_FAILED_MESSAGE } from '../lib/queue'
 import { useConnection } from '../state/connection'
+import { getPrintSize } from './printSize'
 import {
   getActiveQueue,
+  getAmsLabels,
+  getAmsThresholds,
   getFarmLoopSettings,
   getFilamentRequirements,
+  getInventoryRemain,
   getLibraryFile,
   getLibraryFiles,
   getLibraryFolders,
@@ -43,10 +47,16 @@ export const queryKeys = {
   filamentRequirements: (fileId: number, plateId: number | null) =>
     ['library', 'filament', fileId, plateId] as const,
   farmLoopSettings: ['settings', 'farmloop'] as const,
+  printSize: (fileId: number, plateIndex: number | null) =>
+    ['library', 'print-size', fileId, plateIndex] as const,
   slicerPresets: ['slicer', 'presets'] as const,
   slicerPrinterModels: ['slicer', 'printer-models'] as const,
   projectSlots: (fileId: number, plateId: number | null) =>
     ['library', 'project-slots', fileId, plateId] as const,
+  amsThresholds: ['settings', 'ams'] as const,
+  amsLabels: (printerId: number) => ['ams', 'labels', printerId] as const,
+  inventoryAll: ['ams', 'inventory'] as const,
+  inventoryRemain: (printerId: number) => ['ams', 'inventory', printerId] as const,
 }
 
 export function useVersion() {
@@ -205,5 +215,47 @@ export function useLibraryFile(fileId: number | null) {
     queryFn: () => getLibraryFile(fileId as number),
     enabled: fileId !== null,
     staleTime: 30_000,
+  })
+}
+
+/** A sliced plate's size, read from the 3MF. A file's contents never change, so read once. */
+export function usePrintSize(fileId: number | null, plateIndex: number | null) {
+  return useQuery({
+    queryKey: queryKeys.printSize(fileId ?? -1, plateIndex),
+    queryFn: () => getPrintSize(fileId as number, plateIndex),
+    enabled: fileId !== null,
+    staleTime: Infinity,
+    retry: 1,
+  })
+}
+
+/** Bambuddy's humidity and temperature thresholds, for colouring the AMS readings. */
+export function useAmsThresholds() {
+  return useQuery({
+    queryKey: queryKeys.amsThresholds,
+    queryFn: getAmsThresholds,
+    staleTime: 5 * 60_000,
+  })
+}
+
+/** Names given to AMS units in Bambuddy. Rarely change. */
+export function useAmsLabels(printerId: number) {
+  return useQuery({
+    queryKey: queryKeys.amsLabels(printerId),
+    queryFn: () => getAmsLabels(printerId),
+    staleTime: 5 * 60_000,
+  })
+}
+
+/**
+ * Spools bound to the AMS slots, with grams left. useLiveUpdates refetches on
+ * Bambuddy's inventory and spool events; the interval covers anything else.
+ */
+export function useInventoryRemain(printerId: number) {
+  return useQuery({
+    queryKey: queryKeys.inventoryRemain(printerId),
+    queryFn: () => getInventoryRemain(printerId),
+    staleTime: 30_000,
+    refetchInterval: 60_000,
   })
 }
