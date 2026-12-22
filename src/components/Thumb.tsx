@@ -1,7 +1,16 @@
 import { useState } from 'react'
 
 /** A print thumbnail. Falls back to an empty tile when there is none. */
-export function Thumb({ src, className = 'size-16' }: { src: string | null; className?: string }) {
+export function Thumb({
+  src,
+  className = 'size-16',
+  crop = false,
+}: {
+  src: string | null
+  className?: string
+  /** Fill the tile, cropping: for photos rather than renders. */
+  crop?: boolean
+}) {
   const [failedSrc, setFailedSrc] = useState<string | null>(null)
   const base = `${className} shrink-0 rounded-xl bg-surface-2`
 
@@ -11,7 +20,7 @@ export function Thumb({ src, className = 'size-16' }: { src: string | null; clas
       src={src}
       alt=""
       loading="lazy"
-      className={`${base} object-contain`}
+      className={`${base} ${crop ? 'object-cover' : 'object-contain'}`}
       onError={() => setFailedSrc(src)}
     />
   )

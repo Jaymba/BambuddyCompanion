@@ -152,6 +152,10 @@ These send real commands to the printer. Try them with a short test print.
 
 6. **After a failed print.** Jobs that needed the print to succeed are skipped,
    and a banner offers **Put back in the queue**.
+7. **Print speed.** While printing, **Print speed** under Pause and Stop:
+   pick **Sport**. It's selected at once, and within a few seconds the
+   printer's screen shows Sport and the time left drops. Put it back to
+   **Standard**.
 
 ## 9. Phase 3 checklist (new print and FarmLoop)
 
@@ -206,6 +210,12 @@ These send real commands to the printer. Try them with a short test print.
    Bambuddy's library.
 5. **Upload into a folder.** Open a folder, **Upload from phone**: the file
    lands in that folder.
+6. **MakerWorld.** In the MakerWorld app, open a model, then Share → Copy Link.
+   In **Library**, **Import from MakerWorld** → **Paste**: the model and its
+   print profiles appear. **Import** one: after up to a minute it opens in
+   the MakerWorld folder, ready for **Slice and print…**. Find the same model
+   again: that profile now says **Open**. If the sheet says Bambuddy isn't
+   signed in to Bambu Cloud, sign in under Bambuddy's settings first.
 
 ## 12. AMS tab checklist
 
@@ -217,8 +227,13 @@ These send real commands to the printer. Try them with a short test print.
    (percent from the RFID tag, grams from the inventory), and its nozzle and
    drying temperatures. The slot the printer is using says **In use**.
 3. **Live.** During a print, the percent on the slot in use goes down without
-   reloading. Start drying on the AMS (on the printer or in Bambuddy): a
-   _Drying_ line with the time left appears.
+   reloading.
+4. **Drying.** **Dry…** opens on Bambuddy's suggestion for the spools loaded,
+   with the reasons. Lower the time to 1 h and tap **Dry at … for 1 h**.
+   Within a minute the card shows a _Drying_ line with the time left, and
+   the printer's screen shows the AMS drying. **Stop** → **Stop drying** ends
+   it. If the AMS refuses (filament in its outlet, for example), **Dry…** is
+   greyed out with the reason.
 
 ## Updating Bambuddy Go
 
@@ -271,12 +286,14 @@ Four pieces copy Bambuddy's own logic, so a change there won't show up as a
 type error. If matching, slicing or the AMS tab starts behaving differently
 from Bambuddy's own pages, compare these with Bambuddy's current versions:
 
-| In this app                | Copied from Bambuddy                                                                                   |
-| -------------------------- | ------------------------------------------------------------------------------------------------------ |
-| `src/lib/filamentMatch.ts` | `frontend/src/hooks/useFilamentMapping.ts`, `utils/amsHelpers.ts` (filament → tray)                    |
-| `src/lib/slicePresets.ts`  | `frontend/src/utils/slicePresetPicker.ts`, `utils/slicerPrinterMatch.ts` (presets)                     |
-| `src/lib/trays.ts`         | `frontend/src/utils/trayIds.ts` (tray numbering); AMS models from `backend/app/services/bambu_mqtt.py` |
-| `src/lib/ams.ts`           | `frontend/src/api/client.ts` (AMS status and drying codes), `pages/PrintersPage.tsx` (thresholds)      |
+| In this app                | Copied from Bambuddy                                                                                                                   |
+| -------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| `src/lib/filamentMatch.ts` | `frontend/src/hooks/useFilamentMapping.ts`, `utils/amsHelpers.ts` (filament → tray)                                                    |
+| `src/lib/slicePresets.ts`  | `frontend/src/utils/slicePresetPicker.ts`, `utils/slicerPrinterMatch.ts` (presets)                                                     |
+| `src/lib/trays.ts`         | `frontend/src/utils/trayIds.ts` (tray numbering); AMS models from `backend/app/services/bambu_mqtt.py`                                 |
+| `src/lib/ams.ts`           | `frontend/src/api/client.ts` (AMS status and drying codes), `pages/PrintersPage.tsx` (thresholds)                                      |
+| `src/lib/drying.ts`        | `backend/app/services/drying_plan.py` (material table), `drying_preflight.py` (refusal reasons), `frontend/src/utils/dryingPresets.ts` |
+| `src/lib/makerworld.ts`    | `frontend/src/pages/MakerworldPage.tsx` (MakerWorld fields read); link check in `services/model_providers/makerworld/url.py`           |
 
 ## Updating the app's libraries
 

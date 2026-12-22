@@ -10,6 +10,7 @@ import { HmsBanner } from './HmsBanner'
 import { IdleCard } from './IdleCard'
 import { JobCard } from './JobCard'
 import { LightSwitch, PrintControls } from './PrintControls'
+import { SpeedControl } from './SpeedControl'
 import { StatusChips } from './StatusChips'
 import { Temperatures } from './Temperatures'
 
@@ -59,6 +60,10 @@ export function PrinterView({ printer }: { printer: Printer }) {
             <>
               <JobCard status={s} updatedAt={status.dataUpdatedAt} />
               <PrintControls printerId={printer.id} status={s} currentJob={currentJob} />
+              {/* As in Bambuddy: once it's printing (or paused), not while preparing. */}
+              {(s.state === 'RUNNING' || s.state === 'PAUSE') && (
+                <SpeedControl printerId={printer.id} status={s} />
+              )}
             </>
           ) : (
             <>

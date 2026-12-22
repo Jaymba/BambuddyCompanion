@@ -15,15 +15,24 @@ import {
   resumePrint,
   resumePrinterQueue,
   setChamberLight,
+  setPrintSpeed,
   skipQueuePreheat,
+  startDrying,
   startQueueItem,
+  stopDrying,
   stopPrint,
   stopQueueItem,
   updateQueueItems,
 } from './endpoints'
 import { ApiError, OfflineError, SessionExpiredError } from './errors'
 import { queryKeys } from './queries'
-import type { PrinterStatus, QueueItem, QueueItemCreate, QueueItemUpdate } from './types'
+import type {
+  PrinterStatus,
+  QueueItem,
+  QueueItemCreate,
+  QueueItemUpdate,
+  SpeedLevel,
+} from './types'
 
 /** What to tell the user when a command fails. */
 export function errorText(err: unknown): string {
@@ -112,7 +121,44 @@ export function usePrinterActions(printerId: number) {
     },
   })
 
-  return { pause, resume, stop, plateClear, light }
+  // Same for the speed: shown at once, put back if Bambuddy refuses.
+  const speed = useMutation({
+    mutationFn: (level: SpeedLevel) => setPrintSpeed(printerId, level),
+    onMutate: async (level) => {
+      await queryClient.cancelQueries({ queryKey: statusKey })
+      const previous = queryClient.getQueryData<PrinterStatus>(statusKey)
+      if (previous) queryClient.setQueryData(statusKey, { ...previous, speed_level: level })
+      return { previous }
+    },
+    onSuccess: (_result, level) => showToast(`Speed set to ${SPEED_NAMES[level]}`),
+    onError: (err, _level, context) => {
+      if (context?.previous) queryClient.setQueryData(statusKey, context.previous)
+      if (!(err instanceof SessionExpiredError)) showToast(errorText(err), 'danger')
+    },
+  })
+
+  return { pause, resume, stop, plateClear, light, speed }
+}
+
+export const SPEED_NAMES: Record<SpeedLevel, string> = {
+  1: 'Silent',
+  2: 'Standard',
+  3: 'Sport',
+  4: 'Ludicrous',
+}
+
+/** Starting and stopping an AMS drying cycle. */
+export function useDryingActions(printerId: number) {
+  const refresh = () => [queryKeys.printerStatus(printerId)]
+  const start = useAction(
+    (options: Parameters<typeof startDrying>[1]) => startDrying(printerId, options),
+    { done: () => null, refresh },
+  )
+  const stop = useAction((amsId: number) => stopDrying(printerId, amsId), {
+    done: () => 'Stopping the drying',
+    refresh,
+  })
+  return { start, stop }
 }
 
 /** Queues a new print (PLAN §5.5). Resolves with the created item (the first copy of a batch). */

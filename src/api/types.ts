@@ -1,5 +1,6 @@
 // Friendly names for the generated Bambuddy types (src/api/schema.d.ts).
 // Regenerate the schema with `npm run gen:api` after updating Bambuddy.
+import type { DryingPreset } from '../lib/drying'
 import type { components } from './schema'
 
 type Schemas = components['schemas']
@@ -184,3 +185,30 @@ export interface AmsThresholds {
   tempGood: number
   tempFair: number
 }
+
+/** The AMS settings the app reads from GET /settings/. */
+export interface AmsSettings {
+  thresholds: AmsThresholds
+  /** Bambuddy's drying material table: its built-in rows, with any you changed. */
+  dryingPresets: Record<string, DryingPreset>
+}
+
+/**
+ * GET /printers/{id}/ams/{ams_id}/drying-plan: what Bambuddy would dry this
+ * AMS at for the spools in it (the same plan its auto-drying uses).
+ */
+export type DryingPlan = Schemas['DryingPlanResponse']
+export type DryingPlanTray = Schemas['DryingPlanTray']
+
+/** Print speed presets: 1 Silent, 2 Standard, 3 Sport, 4 Ludicrous. */
+export type SpeedLevel = 1 | 2 | 3 | 4
+
+// ---- MakerWorld import ------------------------------------------------------------
+
+/** GET /makerworld/status: whether Bambuddy is signed in to Bambu Cloud, which downloads need. */
+export type MakerWorldStatus = Schemas['MakerWorldStatus']
+/** POST /makerworld/resolve. `design` and `instances` are MakerWorld's own JSON, passed through. */
+export type MakerWorldModel = Schemas['MakerWorldResolvedModel']
+export type MakerWorldImportRequest = Schemas['MakerWorldImportRequest']
+export type MakerWorldImportResult = Schemas['MakerWorldImportResponse']
+export type MakerWorldRecentImport = Schemas['MakerWorldRecentImport']

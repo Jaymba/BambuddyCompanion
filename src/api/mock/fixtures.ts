@@ -13,7 +13,8 @@ import type {
 // 1.4.0. Only the fields the UI reads are filled in, hence the casts.
 //
 // Add `?scenario=` idle, plate, failed, offline, farmloop-off, slice-fail,
-// plate-uncalibrated or drying to the URL to see other states.
+// plate-uncalibrated, drying, dry-blocked, dry-pullout or makerworld-signed-out
+// to the URL to see other states.
 
 export const mockVersion: BambuddyVersion = { version: '1.4.0-mock', repo: 'maziggy/bambuddy' }
 
@@ -99,8 +100,11 @@ export const mockStatus = {
       module_type: 'n3f',
       dry_time: 0,
       dry_countdown_stalled: false,
+      dry_status: 0,
+      dry_sf_reason: [],
       dry_filament: null,
       dry_target_temp: null,
+      dry_duration_hours: null,
       tray: [
         tray(0, 'PLA', 'D02727FF', 92, 'PLA Silk+', { nozzle: [190, 240], dry: [55, 8] }),
         tray(1, 'PETG', '161616FF', -1, '', { nozzle: [220, 270], dry: [0, 0] }),
@@ -113,6 +117,10 @@ export const mockStatus = {
   tray_now: 2,
   ams_status_main: 0,
   ams_filament_backup: true,
+  // A P2S on firmware 01.03 dries from the app, printing or not.
+  supports_drying: true,
+  supports_drying_while_printing: true,
+  drying_screen_only: false,
 } as unknown as PrinterStatus
 
 const minutesAgo = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString()
@@ -228,7 +236,12 @@ applyScenario(new URLSearchParams(window.location.search).get('scenario'))
 
 // ---- Library (Phase 3) --------------------------------------------------------
 
-const plate = (index: number, name: string, minutes: number, bedType: string | null = null) => ({
+export const plate = (
+  index: number,
+  name: string,
+  minutes: number,
+  bedType: string | null = null,
+) => ({
   index,
   name,
   has_thumbnail: true,
@@ -238,7 +251,13 @@ const plate = (index: number, name: string, minutes: number, bedType: string | n
   filament_used_grams: minutes / 3,
   bed_type: bedType,
 })
-const slot = (slot_id: number, type: string, color: string, grams: number, tray_info_idx = '') => ({
+export const slot = (
+  slot_id: number,
+  type: string,
+  color: string,
+  grams: number,
+  tray_info_idx = '',
+) => ({
   slot_id,
   type,
   color,
@@ -246,7 +265,7 @@ const slot = (slot_id: number, type: string, color: string, grams: number, tray_
   tray_info_idx,
 })
 
-interface MockLibraryEntry {
+export interface MockLibraryEntry {
   file: LibraryFile
   plates: ReturnType<typeof plate>[]
   /** Filament slots per plate index. */
@@ -255,7 +274,7 @@ interface MockLibraryEntry {
   embedded?: { printer: string; process: string }
 }
 
-const libraryEntry = (
+export const libraryEntry = (
   id: number,
   filename: string,
   fileType: string,
@@ -429,6 +448,88 @@ if (new URLSearchParams(window.location.search).get('scenario') === 'drying') {
   Object.assign(mockStatus, { ams_status_main: 1, tray_now: 255, ams_filament_backup: false })
   mockAmsLabels['0'] = 'Workshop'
 }
+
+/** `?scenario=dry-blocked`: the AMS refuses to dry, filament in its outlet. */
+if (new URLSearchParams(window.location.search).get('scenario') === 'dry-blocked') {
+  const unit = (mockStatus as unknown as { ams: Record<string, unknown>[] }).ams[0]
+  unit.dry_sf_reason = [3]
+}
+
+/**
+ * `?scenario=dry-pullout`: PETG and TPU for AMS. Bambu's setting for them is
+ * 65 °C, but the TPU softens in the AMS inlet above 45 °C.
+ */
+if (new URLSearchParams(window.location.search).get('scenario') === 'dry-pullout') {
+  const unit = (mockStatus as unknown as { ams: { tray: unknown[] }[] }).ams[0]
+  unit.tray = [
+    tray(0, 'PETG', '161616FF', 80, 'PETG HF', { nozzle: [230, 260], dry: [65, 8] }),
+    tray(1, 'PETG', 'FFFFFFFF', 55, 'PETG HF', { nozzle: [230, 260], dry: [65, 8] }),
+    tray(2, '', '00000000', -1),
+    tray(3, 'TPU-AMS', '0A2989FF', 100, 'TPU for AMS', { nozzle: [220, 240], dry: [65, 12] }),
+  ]
+  Object.assign(mockStatus, { tray_now: 0 })
+}
+
+/**
+ * Drying settings per material as Bambuddy's plan has them for an AMS 2 Pro:
+ * Bambu's temperature and hours, and the heat it takes before the filament
+ * softens in the AMS inlet. TPU for AMS can't be fully dried in it.
+ */
+export const mockDryingTable: Record<
+  string,
+  { name: string; temp: number; hours: number; inletLimit: number; full: boolean }
+> = {
+  PLA: { name: 'Bambu PLA Basic', temp: 45, hours: 12, inletLimit: 45, full: true },
+  PETG: { name: 'Generic PETG', temp: 65, hours: 12, inletLimit: 75, full: true },
+  'TPU-AMS': { name: 'Bambu TPU for AMS', temp: 65, hours: 12, inletLimit: 45, full: false },
+}
+
+// ---- MakerWorld --------------------------------------------------------------------
+
+const mwImage = (name: string) => `https://makerworld.bblmw.com/makerworld/model/mock/${name}.jpg`
+
+/** POST /makerworld/resolve for any model link: MakerWorld's JSON, trimmed to what's read. */
+export function mockMakerWorldModel(modelId: number, profileId: number | null) {
+  return {
+    model_id: modelId,
+    profile_id: profileId,
+    design: {
+      id: modelId,
+      title: 'Articulated Dragon',
+      coverUrl: mwImage('cover'),
+      designCreator: { name: 'MockMaker' },
+      license: 'BY-NC',
+    },
+    instances: [
+      {
+        id: 5001,
+        profileId: 9001,
+        title: '0.2 mm, one colour',
+        cover: mwImage('plate1'),
+        materialCnt: 1,
+        needAms: false,
+        compatibility: { devProductName: 'P2S' },
+      },
+      {
+        id: 5002,
+        profileId: 9002,
+        title: 'Four-colour dragon',
+        cover: mwImage('plate2'),
+        materialCnt: 4,
+        needAms: true,
+        compatibility: { devProductName: 'X1C' },
+        otherCompatibility: [{ devProductName: 'P1S' }],
+      },
+    ],
+    already_imported_library_ids: [] as number[],
+  }
+}
+
+/** GET /makerworld/status. `?scenario=makerworld-signed-out`: Bambuddy can't download. */
+export const mockMakerWorldStatus =
+  new URLSearchParams(window.location.search).get('scenario') === 'makerworld-signed-out'
+    ? { has_cloud_token: false, can_download: false, sign_in_expired: false }
+    : { has_cloud_token: true, can_download: true, sign_in_expired: false }
 
 // ---- Slicer presets (Phase 4): a small slice of Bambu's standard set --------------
 

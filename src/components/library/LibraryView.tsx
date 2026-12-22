@@ -17,6 +17,7 @@ import { ConfirmSheet } from '../ui/ConfirmSheet'
 import { Sheet } from '../ui/Sheet'
 import { type FileAction, FileDetailSheet } from './FileDetailSheet'
 import { LibraryFileRow } from './LibraryFileRow'
+import { MakerWorldButton } from './MakerWorldImport'
 import { UploadButton } from './UploadButton'
 
 const SORTS = [
@@ -32,7 +33,8 @@ type Pending = { action: 'rename' | 'move' | 'delete'; file: LibraryFile } | nul
 
 /**
  * The Library tab: Bambuddy's file library by folder, with search, upload,
- * new folders, and a detail sheet per file to print, rename, move or delete it.
+ * MakerWorld import, new folders, and a detail sheet per file to print,
+ * rename, move or delete it.
  */
 export function LibraryView({
   printerModel,
@@ -131,6 +133,18 @@ export function LibraryView({
             />
           </svg>
         </button>
+        <div className="col-span-2">
+          <MakerWorldButton
+            folderId={folderId}
+            folderName={nameOf(folderId)}
+            onImported={(file) => {
+              // Show it where it landed: Bambuddy's MakerWorld folder, unless a folder was open.
+              setQuery('')
+              setFolderId(file.folder_id ?? null)
+              setOpenFile(file)
+            }}
+          />
+        </div>
       </div>
 
       {files.isPending || folders.isPending ? (

@@ -31,7 +31,8 @@ export const mockTransport: Transport = {
   async request<T>(method: HttpMethod, path: string, options?: RequestOptions): Promise<T> {
     const id = mockStatus.id
     if (method !== 'GET') {
-      await delay(300)
+      // A MakerWorld download takes Bambuddy a while; the rest answer quickly.
+      await delay(path === '/makerworld/import' ? 1500 : 300)
       console.info(
         `[mock] ${method} ${path} ${JSON.stringify(options?.body ?? {})}: applied to the fixtures, nothing sent.`,
       )

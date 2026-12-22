@@ -33,6 +33,17 @@ export function queueItemThumbnailUrl(item: {
   return null
 }
 
+/**
+ * A MakerWorld image, through Bambuddy's proxy (it only fetches from
+ * MakerWorld's image servers). Anything else isn't loaded at all.
+ */
+export function makerWorldImageUrl(url: string | null): string | null {
+  if (!url) return null
+  if (IS_MOCK) return mockImage('MakerWorld')
+  if (!/^https:\/\/(makerworld|public-cdn)\.bblmw\.com\//i.test(url)) return null
+  return `${API_BASE}/makerworld/thumbnail?url=${encodeURIComponent(url)}`
+}
+
 export function plateThumbnailUrl(fileId: number, plateIndex: number): string {
   if (IS_MOCK) return mockImage(`Plate ${plateIndex}`)
   return `${API_BASE}/library/files/${fileId}/plate-thumbnail/${plateIndex}`

@@ -4,9 +4,13 @@ import { ApiError } from '../errors'
 import type { HttpMethod, RequestOptions } from '../transport'
 import type { LibraryFile, QueueItem, QueueItemCreate } from '../types'
 import {
+  libraryEntry,
   mockBatches,
+  mockDryingTable,
   mockFolders,
   mockLibrary,
+  mockMakerWorldModel,
+  mockMakerWorldStatus,
   mockPlateCalibrated,
   mockPresets,
   mockPrinterModels,
@@ -14,6 +18,8 @@ import {
   mockSettings,
   mockSliceFails,
   mockStatus,
+  plate,
+  slot,
 } from './fixtures'
 
 type Status = Record<string, unknown>
@@ -88,6 +94,18 @@ export function handleMockCommand(
     return { success: true }
   }
   if (/^\/printers\/\d+\/camera\/stop$/.test(path)) return { stopped: 0 }
+  if (/^\/printers\/\d+\/print-speed$/.test(path)) {
+    const mode = Number(query.mode)
+    if (![1, 2, 3, 4].includes(mode)) fail(422, 'mode must be 1–4')
+    status.speed_level = mode
+    return { success: true, message: `Print speed set to ${mode}` }
+  }
+  if ((match = path.match(/^\/printers\/\d+\/drying\/(start|stop)$/))) {
+    return mockDrying(match[1] as 'start' | 'stop', query)
+  }
+  if (method === 'POST' && path === '/makerworld/resolve')
+    return mockResolve(String(body.url ?? ''))
+  if (method === 'POST' && path === '/makerworld/import') return mockImport(body)
 
   if (method === 'PATCH' && path === '/queue/bulk') {
     const { item_ids: ids, ...changes } = body as { item_ids: number[] }
@@ -203,6 +221,10 @@ export function mockLibraryGet(path: string, query: RequestOptions['query'] = {}
     }
   }
   if (path === '/settings/') return mockSettings
+  const plan = path.match(/^\/printers\/\d+\/ams\/(\d+)\/drying-plan$/)
+  if (plan) return mockDryingPlan(Number(plan[1]))
+  if (path === '/makerworld/status') return mockMakerWorldStatus
+  if (path === '/makerworld/recent-imports') return mockRecentImports()
   if (path === '/slicer/presets') return mockPresets
   if (path === '/slicer/printer-models') return mockPrinterModels
   if (/^\/printers\/\d+\/camera\/check-plate$/.test(path)) return mockPlateCheck()
@@ -474,4 +496,211 @@ function mockCreateFolder(body: Record<string, unknown>) {
   if (parentId !== null && !parent) fail(404, 'Parent folder not found')
   ;(parent ? parent.children : mockFolders).push(folder)
   return folder
+}
+
+// ---- AMS drying ---------------------------------------------------------------------
+
+type MockUnit = {
+  id: number
+  module_type: string
+  dry_sf_reason: number[]
+  tray: { id: number; tray_type: string }[]
+} & Record<string, unknown>
+
+function findUnit(amsId: unknown): MockUnit {
+  const units = (status.ams ?? []) as MockUnit[]
+  return units.find((unit) => unit.id === Number(amsId)) ?? fail(404, 'AMS unit not found')
+}
+
+/** Bambuddy's checks, then the AMS reports the cycle at once (a real one takes a few seconds). */
+function mockDrying(action: 'start' | 'stop', query: RequestOptions['query'] = {}) {
+  const unit = findUnit(query.ams_id)
+  if (action === 'stop') {
+    Object.assign(unit, {
+      dry_time: 0,
+      dry_status: 0,
+      dry_target_temp: null,
+      dry_filament: null,
+      dry_duration_hours: null,
+    })
+    return { status: 'drying_stopped', ams_id: unit.id }
+  }
+  const temp = Number(query.temp)
+  const hours = Number(query.duration)
+  if (temp < 45 || temp > 85) fail(400, 'Temperature must be 45-85°C')
+  if (hours < 1 || hours > 24) fail(400, 'Duration must be 1-24 hours')
+  if (unit.dry_sf_reason.includes(3)) fail(409, 'Filament is at the AMS outlet, retract it first')
+  Object.assign(unit, {
+    dry_time: hours * 60,
+    dry_status: 2,
+    dry_countdown_stalled: false,
+    dry_target_temp: temp,
+    dry_filament: String(query.filament || 'PLA'),
+    dry_duration_hours: hours,
+  })
+  return { status: 'drying_started', ams_id: unit.id, temp, duration: hours }
+}
+
+/**
+ * GET drying-plan, worked out from the loaded trays roughly as Bambuddy does:
+ * the coolest spool sets the temperature, the longest the time, and a spool
+ * that softens below that temperature has to come out of the inlet.
+ */
+function mockDryingPlan(amsId: number) {
+  const unit = findUnit(amsId)
+  const trays = unit.tray.map((tray) => {
+    const row = mockDryingTable[tray.tray_type] ?? null
+    return {
+      slot: tray.id,
+      material: tray.tray_type || null,
+      filament_id: null,
+      name: row?.name ?? null,
+      filament: row ? tray.tray_type.split('-')[0] : null,
+      source: row ? 'studio' : null,
+      temp: row?.temp ?? null,
+      hours: row?.hours ?? null,
+      fully_dryable: row ? row.full : null,
+      heat_distortion_temp: row?.inletLimit ?? null,
+      opted_out: false,
+      limiting: false,
+      longest: false,
+      assigned_not_loaded: false,
+      bypass: false,
+    }
+  })
+  const dryable = trays.filter((tray) => tray.temp !== null)
+  if (dryable.length === 0) {
+    return { printer_id: 1, ams_id: amsId, dryer: unit.module_type, printing: false, trays }
+  }
+  const temp = Math.min(...dryable.map((tray) => tray.temp as number))
+  const hours = Math.max(...dryable.map((tray) => tray.hours as number))
+  const inletSafe = Math.min(temp, ...dryable.map((tray) => tray.heat_distortion_temp as number))
+  for (const tray of dryable) {
+    tray.limiting = tray.temp === temp
+    tray.longest = tray.hours === hours
+  }
+  const coolest = dryable.find((tray) => tray.limiting)!
+  return {
+    printer_id: 1,
+    ams_id: amsId,
+    dryer: unit.module_type,
+    printing: status.state === 'RUNNING',
+    dryer_slots: null,
+    temp,
+    hours,
+    filament: coolest.filament,
+    inlet_safe_temp: inletSafe,
+    pull_out_slots: dryable
+      .filter((tray) => (tray.heat_distortion_temp as number) < temp)
+      .map((tray) => tray.slot),
+    limiting_slots: dryable.filter((tray) => tray.limiting).map((tray) => tray.slot),
+    longest_slots: dryable.filter((tray) => tray.longest).map((tray) => tray.slot),
+    trays,
+  }
+}
+
+// ---- MakerWorld ----------------------------------------------------------------------
+
+/** Imports so far, by Bambuddy's source key `…/models/{id}#profileId-{pid}`. */
+const mockImports: { sourceUrl: string; fileId: number; at: string }[] = []
+
+/** Bambuddy's link check (services/model_providers/makerworld/url.py), then the fixture model. */
+function mockResolve(url: string) {
+  let parsed: URL
+  try {
+    parsed = new URL(url.includes('://') ? url : `https://${url}`)
+  } catch {
+    return fail(400, 'Could not parse URL')
+  }
+  const host = parsed.hostname.toLowerCase()
+  if (host !== 'makerworld.com' && !host.endsWith('.makerworld.com')) {
+    fail(400, `Not a MakerWorld URL (host=${host}); expected makerworld.com`)
+  }
+  const modelId = Number(parsed.pathname.match(/\/models\/(\d+)/)?.[1] ?? NaN)
+  if (!Number.isFinite(modelId)) fail(400, 'URL does not contain a /models/{id} segment')
+  if (modelId === 404) fail(404, 'Model not found')
+  const profileId = Number(parsed.hash.match(/profileId[-=](\d+)/)?.[1] ?? NaN)
+  const model = mockMakerWorldModel(modelId, Number.isFinite(profileId) ? profileId : null)
+  model.already_imported_library_ids = mockImports
+    .filter((row) => row.sourceUrl.includes(`/models/${modelId}#`))
+    .map((row) => row.fileId)
+  return model
+}
+
+/** POST /makerworld/import: one profile's 3MF into the library, or the copy already there. */
+function mockImport(body: Record<string, unknown>) {
+  if (!mockMakerWorldStatus.can_download) fail(401, 'Bambu Cloud sign-in required')
+  const modelId = Number(body.model_id)
+  const model = mockMakerWorldModel(modelId, null)
+  const profile = model.instances.find((p) => p.profileId === body.profile_id) ?? model.instances[0]
+  const sourceUrl = `https://makerworld.com/models/${modelId}#profileId-${profile.profileId}`
+  const existing = mockImports.find((row) => row.sourceUrl === sourceUrl)
+  const existingEntry = existing && mockLibrary.find((e) => e.file.id === existing.fileId)
+  if (existingEntry) {
+    return {
+      library_file_id: existingEntry.file.id,
+      filename: existingEntry.file.filename,
+      folder_id: existingEntry.file.folder_id,
+      profile_id: profile.profileId,
+      was_existing: true,
+    }
+  }
+  // Bambuddy's default: its own top-level MakerWorld folder, made on first use.
+  let folderId = (body.folder_id as number | null) ?? null
+  if (folderId === null) {
+    const folder =
+      mockFolders.find((f) => f.name === 'MakerWorld' && f.parent_id === null) ??
+      (mockCreateFolder({ name: 'MakerWorld', parent_id: null }) as Folder)
+    folderId = folder.id
+  }
+  const id = Math.max(0, ...mockLibrary.map((e) => e.file.id)) + 1
+  const multi = profile.materialCnt > 1
+  const filename = multi ? 'Articulated Dragon (four colours).3mf' : 'Articulated Dragon.3mf'
+  mockLibrary.push({
+    ...libraryEntry(
+      id,
+      filename,
+      '3mf',
+      180,
+      { folder_id: folderId, created_at: now().replace('Z', '') },
+      [plate(1, 'Dragon', 180, 'Textured PEI Plate')],
+      {
+        1: multi
+          ? [
+              slot(1, 'PLA', '#D02727', 20, 'GFA00'),
+              slot(2, 'PLA', '#FEC600', 15, 'GFA00'),
+              slot(3, 'PLA', '#161616', 10, 'GFA00'),
+              slot(4, 'PLA', '#FFFFFF', 5, 'GFA00'),
+            ]
+          : [slot(1, 'PLA', '#FEC600', 40, 'GFA00')],
+      },
+    ),
+    embedded: {
+      printer: `Bambu Lab ${profile.compatibility.devProductName} 0.4 nozzle`,
+      process: '0.20mm Standard @BBL P2S',
+    },
+  })
+  mockImports.push({ sourceUrl, fileId: id, at: now() })
+  return {
+    library_file_id: id,
+    filename,
+    folder_id: folderId,
+    profile_id: profile.profileId,
+    was_existing: false,
+  }
+}
+
+function mockRecentImports() {
+  return mockImports
+    .map((row) => ({ row, entry: mockLibrary.find((e) => e.file.id === row.fileId) }))
+    .filter(({ entry }) => entry)
+    .reverse()
+    .map(({ row, entry }) => ({
+      library_file_id: row.fileId,
+      filename: entry!.file.filename,
+      folder_id: entry!.file.folder_id,
+      thumbnail_path: null,
+      source_url: row.sourceUrl,
+      created_at: row.at,
+    }))
 }

@@ -1,6 +1,8 @@
+import { useEffect, useRef, useState } from 'react'
+import { useDryingActions } from '../../api/actions'
 import {
   useAmsLabels,
-  useAmsThresholds,
+  useAmsSettings,
   useInventoryRemain,
   usePrinterStatus,
 } from '../../api/queries'
@@ -19,10 +21,23 @@ import {
   type Level,
   readingLevel,
 } from '../../lib/ams'
+import {
+  DEFAULT_DRYING_PRESETS,
+  type DryingPreset,
+  dryingBlockedReason,
+  dryingSupport,
+  unitCanDry,
+} from '../../lib/drying'
 import { formatDuration } from '../../lib/format'
 import { amsModelName, amsUnitLabel, globalTrayId, isTrayInUse, trayName } from '../../lib/trays'
 import { Card } from '../Card'
+import { buttonStyles } from '../ui/buttons'
+import { ConfirmSheet } from '../ui/ConfirmSheet'
+import { DryingSheet } from './DryingSheet'
 import { TrayRow } from './TrayRow'
+
+/** How long to wait for the AMS to report a cycle it was told to start. */
+const DRYING_START_WAIT_MS = 90_000
 
 /** Bambuddy's defaults, until its settings load. */
 const DEFAULT_THRESHOLDS: AmsThresholds = {
@@ -34,15 +49,18 @@ const DEFAULT_THRESHOLDS: AmsThresholds = {
 
 /**
  * The AMS tab: each AMS unit's humidity, temperature and drying, and every
- * slot's filament with how much is left. View only. Live through the same
- * printer status as the Printer tab; grams and colour names come from
- * Bambuddy's spool inventory (or Spoolman) when a spool is bound to the slot.
+ * slot's filament with how much is left. Drying can be started and stopped
+ * here; the rest is to look at. Live through the same printer status as the
+ * Printer tab; grams and colour names come from Bambuddy's spool inventory
+ * (or Spoolman) when a spool is bound to the slot.
  */
 export function AmsView({ printer }: { printer: Printer }) {
   const status = usePrinterStatus(printer.id)
   const labels = useAmsLabels(printer.id)
   const inventory = useInventoryRemain(printer.id)
-  const thresholds = useAmsThresholds().data ?? DEFAULT_THRESHOLDS
+  const settings = useAmsSettings().data
+  const thresholds = settings?.thresholds ?? DEFAULT_THRESHOLDS
+  const presets = settings?.dryingPresets ?? DEFAULT_DRYING_PRESETS
   const s = status.data
 
   if (status.isPending) {
@@ -95,11 +113,13 @@ export function AmsView({ printer }: { printer: Printer }) {
       {units.map((unit) => (
         <UnitCard
           key={unit.id}
+          printerId={printer.id}
           unit={unit}
           label={labels.data?.[String(unit.id)] ?? null}
           status={s}
           inventory={inventory.data}
           thresholds={thresholds}
+          presets={presets}
         />
       ))}
 
@@ -132,21 +152,24 @@ export function AmsView({ printer }: { printer: Printer }) {
 }
 
 function UnitCard({
+  printerId,
   unit,
   label,
   status,
   inventory,
   thresholds,
+  presets,
 }: {
+  printerId: number
   unit: AmsUnit
   label: string | null
   status: PrinterStatus
   inventory: InventoryRemain | undefined
   thresholds: AmsThresholds
+  presets: Record<string, DryingPreset>
 }) {
   const name = `AMS ${amsUnitLabel(unit)}`
   const model = amsModelName(unit)
-  const drying = dryingState(unit)
   const humidity = asNumber(unit.humidity)
   const temp = asNumber(unit.temp)
   const dryerHumidity = asNumber(unit.dryer_humidity)
@@ -188,20 +211,13 @@ function UnitCard({
           )}
         </dl>
 
-        {drying && (
-          <p
-            className={`rounded-xl border px-3 py-2 text-sm ${
-              drying.running ? 'border-warn/40 bg-warn/10' : 'border-line bg-surface-2'
-            }`}
-          >
-            <span className="font-medium">
-              {drying.running ? 'Drying' : 'Drying set but not running'}
-            </span>
-            {drying.filament &&
-              ` · ${drying.filament}${drying.targetTemp !== null ? ` at ${drying.targetTemp} °C` : ''}`}
-            {` · ${formatDuration(drying.minutesLeft)} ${drying.running ? 'left' : 'on the timer'}`}
-          </p>
-        )}
+        <DryingControls
+          printerId={printerId}
+          unit={unit}
+          unitName={name}
+          status={status}
+          presets={presets}
+        />
 
         <ul className="-mb-3 divide-y divide-line">
           {unit.tray.map((tray) => {
@@ -219,6 +235,134 @@ function UnitCard({
         </ul>
       </div>
     </Card>
+  )
+}
+
+/**
+ * The unit's drying: the cycle under way with Stop, or Dry… to start one
+ * (PLAN §7.5). After a start, waits for the AMS to report the cycle and says
+ * so if it never does: the printer can accept the command and still not dry.
+ */
+function DryingControls({
+  printerId,
+  unit,
+  unitName,
+  status,
+  presets,
+}: {
+  printerId: number
+  unit: AmsUnit
+  unitName: string
+  status: PrinterStatus
+  presets: Record<string, DryingPreset>
+}) {
+  const { stop } = useDryingActions(printerId)
+  const [sheetOpen, setSheetOpen] = useState(false)
+  const [confirmStop, setConfirmStop] = useState(false)
+  const [startWatch, setStartWatch] = useState<'waiting' | 'failed' | null>(null)
+  const drying = dryingState(unit)
+  const dryingRef = useRef(drying !== null)
+
+  useEffect(() => {
+    dryingRef.current = drying !== null
+  })
+  useEffect(() => {
+    if (startWatch !== 'waiting') return
+    const timer = window.setTimeout(
+      () => setStartWatch(dryingRef.current ? null : 'failed'),
+      DRYING_START_WAIT_MS,
+    )
+    return () => window.clearTimeout(timer)
+  }, [startWatch])
+
+  const support = dryingSupport(status)
+  const remote = support === 'remote' && unitCanDry(unit)
+
+  // A cycle shows whatever started it; only Stop needs remote drying.
+  if (drying) {
+    return (
+      <div
+        className={`flex items-center gap-3 rounded-xl border px-3 py-2 text-sm ${
+          drying.running ? 'border-warn/40 bg-warn/10' : 'border-line bg-surface-2'
+        }`}
+      >
+        <p className="min-w-0 flex-1">
+          <span className="font-medium">
+            {drying.running ? 'Drying' : 'Drying set but not running'}
+          </span>
+          {drying.filament &&
+            ` · ${drying.filament}${drying.targetTemp !== null ? ` at ${drying.targetTemp} °C` : ''}`}
+          {` · ${formatDuration(drying.minutesLeft)} ${drying.running ? 'left' : 'on the timer'}`}
+        </p>
+        {remote && (
+          <button
+            type="button"
+            disabled={stop.isPending}
+            onClick={() => setConfirmStop(true)}
+            className="min-h-11 shrink-0 rounded-xl border border-line bg-surface px-3 font-medium active:opacity-80 disabled:opacity-50"
+          >
+            Stop
+          </button>
+        )}
+        <ConfirmSheet
+          open={confirmStop}
+          title={`Stop drying ${unitName}?`}
+          confirmLabel="Stop drying"
+          tone="danger"
+          onConfirm={() => {
+            setStartWatch(null)
+            stop.mutate(unit.id)
+          }}
+          onClose={() => setConfirmStop(false)}
+        >
+          <p>It stops heating and cools down. You can start it again any time.</p>
+        </ConfirmSheet>
+      </div>
+    )
+  }
+
+  if (!unitCanDry(unit) || support === 'none') return null
+  if (!remote) {
+    return (
+      <p className="text-sm text-muted">
+        This printer only dries from its own screen, so start drying there.
+      </p>
+    )
+  }
+
+  const blocked = dryingBlockedReason(unit)
+  return (
+    <div className="space-y-2">
+      {startWatch === 'waiting' && (
+        <p role="status" className="text-sm text-muted">
+          Drying command sent. Waiting for the AMS to start…
+        </p>
+      )}
+      {startWatch === 'failed' && (
+        <p role="alert" className="text-sm text-warn">
+          The printer took the command, but the AMS hasn’t started drying. Check the printer’s
+          screen.
+        </p>
+      )}
+      {blocked && <p className="text-sm text-muted">Can’t dry right now. {blocked}</p>}
+      <button
+        type="button"
+        disabled={blocked !== null || startWatch === 'waiting'}
+        onClick={() => setSheetOpen(true)}
+        className={`${buttonStyles.secondary} w-full`}
+      >
+        Dry…
+      </button>
+      <DryingSheet
+        printerId={printerId}
+        unit={unit}
+        title={`Dry ${unitName}`}
+        presets={presets}
+        open={sheetOpen}
+        onClose={() => setSheetOpen(false)}
+        onStarted={() => setStartWatch('waiting')}
+      />
+    </div>
   )
 }
 

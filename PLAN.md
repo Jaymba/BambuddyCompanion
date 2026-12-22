@@ -116,6 +116,10 @@ All paths are under the API prefix **`/api/v1`**. Auth is off today; see §9 for
 | Stop | `POST /printers/{id}/print/stop` | Confirm dialog, red, hold-to-confirm or two-step. If the current print is a queue item, prefer `POST /queue/{item_id}/stop` so the queue record ends correctly (confirm in Phase 2). |
 | Mark plate cleared | `POST /printers/{id}/clear-plate` | Releases the scheduler's plate-clear gate so the next queued job can start. Returns 400 if the printer isn't waiting; only offer it when `awaiting_plate_clear` is true. |
 | Chamber light | `POST /printers/{id}/chamber-light?on=true\|false` | |
+| Print speed | `POST /printers/{id}/print-speed?mode=1..4` | 1 Silent (50 %), 2 Standard, 3 Sport (~124 %), 4 Ludicrous (~166 %). Current preset in `PrinterStatus.speed_level`. Bambuddy offers it only while printing or paused. |
+| AMS drying plan | `GET /printers/{id}/ams/{ams_id}/drying-plan` | What Bambuddy would dry this AMS at for the spools in it (the plan its auto-drying uses): `temp`, `hours`, `filament`, `inlet_safe_temp` (safe with every spool loaded), `pull_out_slots` (spools to unload to dry at `temp`), and per tray `temp`, `limiting`, `fully_dryable`. Lower values while printing (`printing: true`). |
+| Start drying | `POST /printers/{id}/drying/start?ams_id=&temp=&duration=&filament=&rotate_tray=` | `temp` 45–85 (AMS 2 Pro tops out at 65, AMS HT at 85), `duration` 1–24 h. **409** with the AMS's own reason (`dry_sf_reason`: filament in the outlet, no power, busy); **400** on P1P/P1S, which only dry from their screen (`PrinterStatus.drying_screen_only`). `supports_drying` says whether the model and firmware can (P2S from 01.02). The printer can accept it and still not dry, so watch `dry_time`. |
+| Stop drying | `POST /printers/{id}/drying/stop?ams_id=` | |
 | Clear HMS errors | `POST /printers/{id}/hms/clear` | Clears on the printer. "Dismiss" in the app should only hide the error locally unless I choose otherwise. |
 | Print cover image | `GET /printers/{id}/cover` | Thumbnail of the current job. |
 | Last finished job | `GET /archives/last-per-printer` | Latest print of every printer (list of archives). Drives the idle state in §7.1. |
@@ -271,6 +275,7 @@ Bottom tab bar: **Printer**, **Queue**, **Library**, **AMS** (Library added Dec 
 - Status chips: door open/closed, chamber light, FarmLoop on/off for the current job, Wi-Fi signal.
 - HMS errors as a dismissible red banner with the error text.
 - Actions: Pause/Resume, Stop (guarded), Chamber light toggle, "Plate is clear" when `awaiting_plate_clear` is true.
+- **Print speed** (added Dec 22, 2026): Silent / Standard / Sport / Ludicrous under Pause and Stop while printing or paused, with what each does. Shown at once, put back if Bambuddy refuses.
 - Idle state: last finished job with its thumbnail (`GET /archives/last-per-printer`), and what's next in the queue. The "Start next in queue" shortcut is an action, so it comes with Phase 2.
 - Connection indicator (WebSocket live / reconnecting / offline / session expired).
 
@@ -307,15 +312,17 @@ Added on request after Phase 4: Bambuddy's file library on the phone.
 
 - Folders as a list with a breadcrumb (Library › MakerWorld › …), sub-folders first, then the folder's files. Search covers every folder and names each hit's folder. Sort: Recent, Most printed, Name.
 - **Upload from phone** puts the file in the folder you're in; **New folder** makes one there.
+- **Import from MakerWorld** (added Dec 22, 2026), through Bambuddy's importer: paste a model link (or **Paste**, which also finds the link inside shared text), **Find** (`POST /makerworld/resolve`), then **Import** one print profile (`POST /makerworld/import` with `model_id`, `profile_id`, `instance_id`, `folder_id`). Each profile shows the printer it was made for, its filament count and whether it needs an AMS; profiles imported before show **Open** (from `GET /makerworld/recent-imports`, whose `source_url` ends `#profileId-…`). Into the folder you're in, or at the top level Bambuddy's own MakerWorld folder. The file opens ready for **Slice and print…** (MakerWorld files are unsliced). Downloads need Bambuddy signed in to Bambu Cloud (`GET /makerworld/status`); the sheet says so when it isn't. Images go through Bambuddy's `/makerworld/thumbnail` proxy, MakerWorld's image hosts only. Cloudflare gives up on a request after 100 s; the app says the download may still finish.
 - Tapping a file opens its details: kind (sliced for which printer, needs slicing, STEP), print time, filament, how often and when it was last printed, when it was added, folder, size, notes, the filaments by slot and the plates.
 - Actions: **Print…** opens the print steps with the file chosen (an unsliced one's button reads **Slice and print…** and goes to the slice step), **Rename** (extension kept), **Move**, **Delete** (to Bambuddy's trash, says so).
 
 ### 7.5 AMS
 
-Added Dec 21, 2026, in place of the New tab. View only: no load, unload or drying controls.
+Added Dec 21, 2026, in place of the New tab. No load or unload controls; drying can be started and stopped since Dec 22, 2026 (below).
 
 - One card per AMS unit: its letter and the name given to it in Bambuddy (`GET /printers/{id}/ams-labels`), its model from `module_type` (`ams` AMS, `ams_f1` AMS Lite, `n3f` AMS 2 Pro, `n3s` AMS HT, `n10a` AMS 3H, `n11a` AMS 3P; Bambuddy's `bambu_mqtt.py`), humidity and temperature worded Dry/Fair/Too humid and Good/Warm/Hot against Bambuddy's `ams_humidity_good/fair` and `ams_temp_good/fair` settings (defaults 40/60 % and 28/35 °C). The AMS 3H's dryer readings when present.
-- Drying: `dry_time` is minutes left; when it's over 0 a _Drying_ line shows the filament, target and time left. `dry_countdown_stalled` reads as "set but not running", as Bambuddy shows it.
+- Drying: `dry_time` is minutes left; when it's over 0 a _Drying_ line shows the filament, target and time left, with **Stop** (asks first). `dry_countdown_stalled` reads as "set but not running", as Bambuddy shows it.
+- **Dry…** (added Dec 22, 2026) on units with a dryer (`n3f`, `n3s`, `n10a`, `n11a`) when `supports_drying`. It opens on Bambuddy's drying plan (§5.1) at the inlet-safe temperature, as its auto-drying starts, and says why: which spools hold the temperature down and which would like it hotter, spools to unload for the hotter setting (with a choice of the two), spools this AMS can't fully dry, and that it's printing. A material (Bambuddy's table, with any `drying_presets` from its settings) sets its temperature and hours for this AMS model; temperature (45 to the model's top, steps of 5) and time (1–24 h) can be changed, with a warning when it's hotter than a loaded spool should take. Optional "Turn the spools" (not on the AMS 3H). After the start, the card waits up to 90 s for the AMS to report the cycle, then says if it didn't. `dry_sf_reason` disables Dry… with the reason; screen-only printers get a note instead.
 - One row per slot: filament (`tray_sub_brands`, else `tray_type`), percent left from the RFID tag (`remain`, -1 means unknown), and the colour name, brand and grams left of the spool assigned to the slot in Bambuddy's inventory or Spoolman (`GET /printers/{id}/inventory-remain`, only for slots Bambuddy counts as loaded and assigned). Nozzle range and recommended drying from the tray. **In use** from `tray_now` (255 means nothing loaded).
 - The external spool has no sensor: its `remain` is ignored (it reads 0), here and in the Printer tab's strip.
 - `ams_status_main` 1/2/4 shows "Changing filament…", "Reading a spool's RFID tag…", "Calibrating…". A line under the cards says whether AMS filament backup is on.
@@ -422,6 +429,12 @@ How the slice step picks presets (ported from Bambuddy's `slicePresetPicker.ts`,
 ### AMS tab, New tab removed (Dec 21, 2026)
 
 **Status (Dec 21, 2026):** built (§7.3, §7.5). In mock mode: the AMS tab (20 checks, including a `?scenario=drying` with a named, drying, humid AMS that's changing filament, and offline), and the earlier walkthroughs moved to start from the Library (Phase 2 19, Phase 3 17, Phase 4 15, Library 20, plate type 8, size guard 6). Against my Bambuddy, read-only: AMS 2 Pro at 16 % and 26.6 °C; A1 Candy Red PLA Silk+ 92 % / 920 g, A2 black PETG (no RFID), A3 Sunflower Yellow PLA Basic in use, A4 Blue TPU for AMS 100 % / 1.0 kg, external TPU; Print… on Benchy opens the filament step and Cancel returns to the Library. Waiting on DEPLOY.md §12.
+
+---
+
+### Drying, print speed, MakerWorld import (Dec 22, 2026)
+
+**Status (Dec 22, 2026):** built (§5.1, §7.1, §7.4, §7.5). In mock mode (54 checks): the speed presets (and none when not printing); the drying sheet's suggestion and reasons, materials, steppers and limits, start, the running cycle and Stop, a blocked AMS (`?scenario=dry-blocked`) and the unload-first choice (`?scenario=dry-pullout`); MakerWorld links that aren't, a missing model, Paste with the link inside shared text, the profiles, importing into Bambuddy's MakerWorld folder and into an open folder, Open for an imported profile, on into Slice and print…, and Bambuddy not signed in (`?scenario=makerworld-signed-out`). Earlier walkthroughs unchanged (105 checks). Against my Bambuddy, read-only (nothing started or looked up): P2S firmware 01.03 dries from the app; the plan for AMS A is 45 °C for 12 h, held by the PLA in A1 and A3, with the PETG in A2 and the TPU for AMS in A4 wanting 65 °C and the TPU not fully dryable; Bambuddy is signed in to Bambu Cloud; speed is hidden while the printer isn't printing. Waiting on DEPLOY.md §7, §11 and §12.
 
 ---
 

@@ -6,7 +6,8 @@ import { getPrintSize } from './printSize'
 import {
   getActiveQueue,
   getAmsLabels,
-  getAmsThresholds,
+  getAmsSettings,
+  getDryingPlan,
   getFarmLoopSettings,
   getFilamentRequirements,
   getInventoryRemain,
@@ -18,6 +19,8 @@ import {
   getSlicerPresets,
   getSlicerPrinterModels,
   getLastArchives,
+  getMakerWorldRecentImports,
+  getMakerWorldStatus,
   getPrinters,
   getPrinterStatus,
   getQueueBatches,
@@ -53,10 +56,14 @@ export const queryKeys = {
   slicerPrinterModels: ['slicer', 'printer-models'] as const,
   projectSlots: (fileId: number, plateId: number | null) =>
     ['library', 'project-slots', fileId, plateId] as const,
-  amsThresholds: ['settings', 'ams'] as const,
+  amsSettings: ['settings', 'ams'] as const,
   amsLabels: (printerId: number) => ['ams', 'labels', printerId] as const,
   inventoryAll: ['ams', 'inventory'] as const,
   inventoryRemain: (printerId: number) => ['ams', 'inventory', printerId] as const,
+  dryingPlan: (printerId: number, amsId: number) =>
+    ['ams', 'drying-plan', printerId, amsId] as const,
+  makerWorldStatus: ['makerworld', 'status'] as const,
+  makerWorldRecent: ['makerworld', 'recent'] as const,
 }
 
 export function useVersion() {
@@ -229,12 +236,47 @@ export function usePrintSize(fileId: number | null, plateIndex: number | null) {
   })
 }
 
-/** Bambuddy's humidity and temperature thresholds, for colouring the AMS readings. */
-export function useAmsThresholds() {
+/** Bambuddy's humidity and temperature thresholds and drying material table. */
+export function useAmsSettings() {
   return useQuery({
-    queryKey: queryKeys.amsThresholds,
-    queryFn: getAmsThresholds,
+    queryKey: queryKeys.amsSettings,
+    queryFn: getAmsSettings,
     staleTime: 5 * 60_000,
+  })
+}
+
+/**
+ * Bambuddy's suggested drying settings for one AMS, fetched fresh each time
+ * the drying sheet opens: they follow the spools loaded and whether it's printing.
+ */
+export function useDryingPlan(printerId: number, amsId: number | null) {
+  return useQuery({
+    queryKey: queryKeys.dryingPlan(printerId, amsId ?? -1),
+    queryFn: () => getDryingPlan(printerId, amsId as number),
+    enabled: amsId !== null,
+    staleTime: 0,
+    gcTime: 0,
+    retry: false,
+  })
+}
+
+/** Whether Bambuddy can download from MakerWorld (signed in to Bambu Cloud). */
+export function useMakerWorldStatus(enabled: boolean) {
+  return useQuery({
+    queryKey: queryKeys.makerWorldStatus,
+    queryFn: getMakerWorldStatus,
+    enabled,
+    staleTime: 60_000,
+  })
+}
+
+/** Recent MakerWorld imports, to mark print profiles already in the library. */
+export function useMakerWorldRecentImports(enabled: boolean) {
+  return useQuery({
+    queryKey: queryKeys.makerWorldRecent,
+    queryFn: getMakerWorldRecentImports,
+    enabled,
+    staleTime: 30_000,
   })
 }
 

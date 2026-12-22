@@ -1,15 +1,22 @@
+import { parseDryingPresets } from '../lib/drying'
 import { api } from './client'
 import type {
   AmsLabels,
-  AmsThresholds,
+  AmsSettings,
   Archive,
   BambuddyVersion,
+  DryingPlan,
   InventoryRemain,
   FarmLoopSettings,
   FilamentRequirementsResponse,
   LibraryFile,
   LibraryFileDetail,
   LibraryFolder,
+  MakerWorldImportRequest,
+  MakerWorldImportResult,
+  MakerWorldModel,
+  MakerWorldRecentImport,
+  MakerWorldStatus,
   PlateCheckResult,
   PlatesResponse,
   Printer,
@@ -23,6 +30,7 @@ import type {
   SliceJobAccepted,
   SlicerPresets,
   SliceRequest,
+  SpeedLevel,
   UploadedFile,
 } from './types'
 
@@ -71,6 +79,35 @@ export const clearPlate = (printerId: number) => api.post(`/printers/${printerId
 
 export const setChamberLight = (printerId: number, on: boolean) =>
   api.post(`/printers/${printerId}/chamber-light`, undefined, { on })
+
+/** Speed preset for the print under way. The printer takes it within a few seconds. */
+export const setPrintSpeed = (printerId: number, level: SpeedLevel) =>
+  api.post(`/printers/${printerId}/print-speed`, undefined, { mode: level })
+
+// ---- AMS drying ---------------------------------------------------------------
+
+/** What Bambuddy suggests drying this AMS at, for the spools in it now. */
+export const getDryingPlan = (printerId: number, amsId: number) =>
+  api.get<DryingPlan>(`/printers/${printerId}/ams/${amsId}/drying-plan`)
+
+/**
+ * Starts a drying cycle. 409 with the AMS's reason when it won't (filament in
+ * the outlet, no power); 400 when the printer can only dry from its screen.
+ */
+export const startDrying = (
+  printerId: number,
+  options: { amsId: number; temp: number; hours: number; filament: string; rotateTray: boolean },
+) =>
+  api.post(`/printers/${printerId}/drying/start`, undefined, {
+    ams_id: options.amsId,
+    temp: options.temp,
+    duration: options.hours,
+    filament: options.filament,
+    rotate_tray: options.rotateTray,
+  })
+
+export const stopDrying = (printerId: number, amsId: number) =>
+  api.post(`/printers/${printerId}/drying/stop`, undefined, { ams_id: amsId })
 
 /**
  * Asks Bambuddy to end the printer's shared camera stream. It skips this while
@@ -159,17 +196,21 @@ export async function getFarmLoopSettings(): Promise<FarmLoopSettings> {
 }
 
 /**
- * Bambuddy's AMS humidity and temperature thresholds, read from the same
- * GET /settings/; only these four are kept. Defaults as Bambuddy's own UI.
+ * The AMS settings the app uses, from the same GET /settings/: Bambuddy's
+ * humidity and temperature thresholds (its UI's defaults when unset) and its
+ * drying material table.
  */
-export async function getAmsThresholds(): Promise<AmsThresholds> {
+export async function getAmsSettings(): Promise<AmsSettings> {
   const all = await api.get<Record<string, unknown>>('/settings/')
   const read = (key: string, fallback: number) => Number(all[key]) || fallback
   return {
-    humidityGood: read('ams_humidity_good', 40),
-    humidityFair: read('ams_humidity_fair', 60),
-    tempGood: read('ams_temp_good', 28),
-    tempFair: read('ams_temp_fair', 35),
+    thresholds: {
+      humidityGood: read('ams_humidity_good', 40),
+      humidityFair: read('ams_humidity_fair', 60),
+      tempGood: read('ams_temp_good', 28),
+      tempFair: read('ams_temp_fair', 35),
+    },
+    dryingPresets: parseDryingPresets(all.drying_presets),
   }
 }
 
@@ -228,6 +269,27 @@ export const startSlice = (fileId: number, body: SliceRequest) =>
   api.post<SliceJobAccepted>(`/library/files/${fileId}/slice`, body)
 
 export const getSliceJob = (jobId: number) => api.get<SliceJob>(`/slice-jobs/${jobId}`)
+
+// ---- MakerWorld (Bambuddy's importer) -------------------------------------------
+
+/** Whether Bambuddy can download: it needs to be signed in to Bambu Cloud. */
+export const getMakerWorldStatus = () => api.get<MakerWorldStatus>('/makerworld/status')
+
+/** Looks up a MakerWorld model link: the model and its print profiles. Downloads nothing. */
+export const resolveMakerWorld = (url: string) =>
+  api.post<MakerWorldModel>('/makerworld/resolve', { url })
+
+/**
+ * Downloads one print profile's 3MF into the library (Bambuddy's MakerWorld
+ * folder when `folder_id` is null). A profile imported before isn't
+ * downloaded again: the existing file comes back with `was_existing`.
+ */
+export const importMakerWorld = (body: MakerWorldImportRequest) =>
+  api.post<MakerWorldImportResult>('/makerworld/import', body)
+
+/** The latest imports, to mark profiles that are already in the library. */
+export const getMakerWorldRecentImports = () =>
+  api.get<MakerWorldRecentImport[]>('/makerworld/recent-imports', { limit: 50 })
 
 /** Compares a fresh camera frame with Bambuddy's empty-plate references. Advisory only. */
 export const checkPlate = (printerId: number, plateType: string | null) =>
