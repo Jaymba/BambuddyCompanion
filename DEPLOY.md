@@ -3,7 +3,8 @@
 Bambuddy Go runs as one small container on the same machine as Bambuddy. nginx
 in that container serves the app and passes `/api/` through to Bambuddy at
 `127.0.0.1:8000`. Cloudflare Tunnel and Cloudflare Access sit in front, the same
-way they do for Bambuddy.
+way they do for Bambuddy. A second small container, the capture service, takes
+the training photos of the plate (§13); nginx passes `/training/` to it.
 
 ```
 iPhone ──► print.example.com ──► Cloudflare Access ──► Tunnel ──► nginx :8080 ──► Bambuddy :8000
@@ -24,7 +25,12 @@ For a private repo, the server needs read access: a GitHub deploy key, or
 
 ## 2. Start it
 
+First make the folder for the training photos (§13). The capture service runs
+as user 1000 and has to be able to write there; if Docker made the folder
+itself, it would belong to root.
+
 ```sh
+mkdir -p training && sudo chown 1000:1000 training
 docker compose up -d --build
 ```
 
@@ -244,6 +250,61 @@ These send real commands to the printer. Try them with a short test print.
    it. If the AMS refuses (filament in its outlet, for example), **Dry…** is
    greyed out with the reason.
 
+## 13. Training photos
+
+The capture service photographs the plate around each FarmLoop push-off: a
+_before_ photo when the end G-code starts (the part still on the plate) and an
+_after_ photo when the print finishes. You sort the after photos in the app.
+How it works: PLAN.md §7.6.
+
+1. **The folder.** If you set up before Dec 23, 2026, make the photos folder
+   (once), then start the new container:
+
+   ```sh
+   cd ~/bambuddy-go
+   mkdir -p training && sudo chown 1000:1000 training
+   docker compose up -d --build
+   docker logs bambuddy-go-capture   # "Watching 1 printer(s) at http://127.0.0.1:8000"
+   curl -s http://127.0.0.1:8080/training/health    # ok, through nginx
+   ```
+
+2. **The end G-code.** In Bambuddy, _Settings → G-code snippets → P2S → End
+   G-code_, around the push-off:
+   1. move the bed to the photo height (the same every time), then `M400`;
+   2. `M140 S1`: this is the signal for the before photo;
+   3. `G4 S10`: hold still while the photo is taken;
+   4. the push-off;
+   5. finish with the bed back at the photo height, for the after photo.
+
+   Don't use `M140 S0` in place of `S1`: no photo would be taken.
+
+3. **A first pair.** Print something small with FarmLoop on. In the app,
+   **ⓘ → Training photos**: the _Last one_ time updates as each photo is taken,
+   and after the print one photo is waiting to sort, with its before photo
+   beside it. Check both are sharp, lit and taken at the same bed height.
+4. **Sort.** Swipe right if the plate is empty, left if anything is on it, even
+   a thin string. **Discard** a photo that's blurred, dark or blocked.
+   **Undo** takes the last one back. Tap **Black on black**, **Thin strings**
+   or **Small parts** before filing a photo that shows one.
+5. **Hard cases.** The _Collected_ table shows how many of each you have. To add
+   more, set one up by hand (a black part on the black plate, a few strings, a
+   small part), put the bed at the photo height, and use **Take a photo now**.
+6. **Getting the photos out.** They're in `~/bambuddy-go/training/`, one
+   folder per label: `empty/` and `occupied/` for training, plus `unsorted/`
+   and `discarded/`. Each photo has a `.json` beside it with what was
+   printing. To copy them to your computer:
+
+   ```sh
+   rsync -av <server>:bambuddy-go/training/ ./training/
+   ```
+
+   Move photos between folders only through the app while the service is
+   running; it reads the folders when it starts.
+
+If the photos come out blurred because the bed is still moving, add
+`BEFORE_DELAY_MS: 2000` (or `AFTER_DELAY_MS`) under the capture service's
+`environment:` in `docker-compose.yml`, then `docker compose up -d`.
+
 ## Updating Bambuddy Go
 
 1. Commit and push your changes. GitHub Actions checks every push: formatting,
@@ -328,4 +389,12 @@ support TypeScript 7 yet.
   From the server: `curl -si -H 'Connection: Upgrade' -H 'Upgrade: websocket' -H 'Sec-WebSocket-Version: 13' -H 'Sec-WebSocket-Key: dGVzdA==' http://127.0.0.1:8080/api/v1/ws | head -n 1`
   should print `HTTP/1.1 101 Switching Protocols`.
 - **"Can't reach Bambuddy":** the tunnel or Bambuddy is down, or the phone has no signal.
-- **Logs:** `docker logs -f bambuddy-go`
+- **Training photos: "Can't reach the capture service":** check
+  `docker ps` shows `bambuddy-go-capture` running. If it keeps restarting,
+  `docker logs bambuddy-go-capture` says why; usually the `training` folder
+  isn't writable by user 1000 (§2).
+- **No training photos after a print:** `docker logs bambuddy-go-capture`
+  shows each trigger. No "End G-code started" line means the end G-code
+  didn't set the bed to 1 °C while printing (§13 step 2). A failed or
+  cancelled print gets no after photo.
+- **Logs:** `docker logs -f bambuddy-go`, and `docker logs -f bambuddy-go-capture` for the capture service.

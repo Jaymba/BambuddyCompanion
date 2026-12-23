@@ -8,17 +8,27 @@ import { Sheet } from './ui/Sheet'
 
 /**
  * Bambuddy's connection and version (warns when it differs from the version
- * the API types were generated from), and this app's build.
+ * the API types were generated from), this app's build, and the tools used
+ * too rarely for a tab of their own.
  */
-export function AboutSheet({ open, onClose }: { open: boolean; onClose: () => void }) {
+export function AboutSheet({
+  open,
+  onClose,
+  onOpenTraining,
+}: {
+  open: boolean
+  onClose: () => void
+  /** Opens the training photos (PLAN §7.6) in place of this sheet. */
+  onOpenTraining: () => void
+}) {
   return (
     <Sheet open={open} onClose={onClose} title="About">
-      <AboutContent />
+      <AboutContent onOpenTraining={onOpenTraining} />
     </Sheet>
   )
 }
 
-function AboutContent() {
+function AboutContent({ onOpenTraining }: { onOpenTraining: () => void }) {
   const version = useVersion()
   const printers = usePrinters()
   const mismatch =
@@ -65,6 +75,25 @@ function AboutContent() {
         </p>
         <p className="text-sm text-muted">Built {new Date(__BUILD_TIME__).toLocaleString()}</p>
         <AppUpdate />
+      </section>
+
+      <section className="space-y-2">
+        <h3 className="text-sm font-semibold tracking-wide text-muted uppercase">Tools</h3>
+        <button
+          type="button"
+          onClick={onOpenTraining}
+          className="flex min-h-12 w-full items-center justify-between gap-3 rounded-xl border border-line bg-surface-2 px-4 py-2 text-left active:opacity-80"
+        >
+          <span className="min-w-0">
+            <span className="block font-medium">Training photos</span>
+            <span className="block text-sm text-muted">
+              Sort the plate photos taken around each push-off
+            </span>
+          </span>
+          <span aria-hidden className="text-xl text-muted">
+            ›
+          </span>
+        </button>
       </section>
     </div>
   )

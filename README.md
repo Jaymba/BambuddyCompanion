@@ -19,6 +19,11 @@ npm run dev                  # http://localhost:5173, /api proxied to Bambuddy
 `.env.local` is ignored by git. It's only used by the dev server and `gen:api`;
 the deployed app reaches Bambuddy through nginx on the same VM.
 
+The training photos screen (**ⓘ → Training photos**) talks to the capture
+service in `capture/`, not to Bambuddy. To use it in dev, run the service
+(`node capture/server.mjs` from here, with `BAMBUDDY_URL` set; photos go in
+`training/`, which git ignores) and set `CAPTURE_URL` in `.env.local`.
+
 The dev server also listens on your LAN, so you can open it on your phone at
 `http://<this-pc's-ip>:5173`. The service worker and home-screen install only
 work over HTTPS, so test those on the deployed hostname.
@@ -32,7 +37,9 @@ npm run dev:mock
 Runs on fixture data with a fake live feed. Nothing is sent to Bambuddy, so no
 printer commands can go out. Commands change the local fixtures instead, so every button can be tried. Add
 `?scenario=` and one of `idle`, `plate`, `failed`, `offline`, `farmloop-off`,
-`slice-fail`, `plate-uncalibrated` or `size-unreadable` to the URL to see other states.
+`slice-fail`, `plate-uncalibrated` or `size-unreadable` to the URL to see other states;
+`capture-down`, `capture-disconnected` and `capture-sort-fails` are for the
+training photos screen.
 
 ### Scripts
 
@@ -53,6 +60,7 @@ src/
   live/         WebSocket → query cache wiring
   state/        Connection state (live / offline / session expired)
   lib/          Formatting, stored preferences, AMS trays, filament matching, queue logic
-  components/   UI by tab: printer/ + camera/, queue/, library/, newprint/; shared bits in ui/
+  components/   UI by tab: printer/ + camera/, queue/, library/, newprint/; training/ (from About); shared bits in ui/
+capture/        Capture service for training photos (its own container)
 nginx/          nginx config template used by the Docker image
 ```

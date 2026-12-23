@@ -4,6 +4,10 @@ dist/
 dev-dist/
 *.tsbuildinfo
 
+# Training photos from the capture service (docker-compose mounts ./training)
+/training/
+/capture/training/
+
 # Local settings (holds the LAN address of Bambuddy)
 .env.local
 .env.*.local

@@ -28,6 +28,12 @@ import {
 import { ApiError, OfflineError, SessionExpiredError } from './errors'
 import { getQueueItemPrintSize } from './printSize'
 import { queryKeys } from './queries'
+import {
+  captureTrainingPhoto,
+  labelTrainingPhoto,
+  type TrainingLabel,
+  type TrainingPhoto,
+} from './training'
 import type {
   PrinterStatus,
   QueueItem,
@@ -300,4 +306,22 @@ export function useLibraryActions() {
   )
 
   return { rename, move, remove, createFolder }
+}
+
+/** Sorting the capture service's photos, and taking one by hand (PLAN §7.6). */
+export function useTrainingActions() {
+  // No toasts: they'd be hidden behind the sheet, so the sorting screen
+  // shows each result and problem itself.
+  const options = {
+    done: () => null,
+    handleError: () => true,
+    refresh: () => [queryKeys.trainingAll],
+  }
+  const label = useAction(
+    (vars: { photo: TrainingPhoto; label: TrainingLabel; tags: string[] }) =>
+      labelTrainingPhoto(vars.photo.id, vars.label, vars.tags),
+    options,
+  )
+  const capture = useAction((printerId: number) => captureTrainingPhoto(printerId), options)
+  return { label, capture }
 }

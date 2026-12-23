@@ -5,4 +5,5 @@ dev-dist
 .github
 .env.local
 .env.*.local
+training
 *.log

@@ -3,6 +3,7 @@ import { QUEUE_REFRESH_FAST_MS, QUEUE_REFRESH_MS } from '../config'
 import { PREVIOUS_FAILED_MESSAGE } from '../lib/queue'
 import { useConnection } from '../state/connection'
 import { getPrintSize } from './printSize'
+import { getTrainingPhotos, getTrainingStatus, type TrainingLabel } from './training'
 import {
   getActiveQueue,
   getAmsLabels,
@@ -64,6 +65,10 @@ export const queryKeys = {
     ['ams', 'drying-plan', printerId, amsId] as const,
   makerWorldStatus: ['makerworld', 'status'] as const,
   makerWorldRecent: ['makerworld', 'recent'] as const,
+  /** The capture service's training photos (PLAN §7.6). */
+  trainingAll: ['training'] as const,
+  trainingStatus: ['training', 'status'] as const,
+  trainingPhotos: (folder: TrainingLabel) => ['training', 'photos', folder] as const,
 }
 
 export function useVersion() {
@@ -299,5 +304,24 @@ export function useInventoryRemain(printerId: number) {
     queryFn: () => getInventoryRemain(printerId),
     staleTime: 30_000,
     refetchInterval: 60_000,
+  })
+}
+
+/** What the capture service has collected, and whether it's taking photos. */
+export function useTrainingStatus() {
+  return useQuery({
+    queryKey: queryKeys.trainingStatus,
+    queryFn: getTrainingStatus,
+    refetchInterval: 15_000,
+    retry: false,
+  })
+}
+
+/** Photos in one folder, oldest first. */
+export function useTrainingPhotos(folder: TrainingLabel) {
+  return useQuery({
+    queryKey: queryKeys.trainingPhotos(folder),
+    queryFn: () => getTrainingPhotos(folder),
+    retry: false,
   })
 }

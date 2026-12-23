@@ -46,8 +46,9 @@ Cloudflare Tunnel  ──(Cloudflare Access app, long session)
 Bambuddy VM : nginx container (host networking, listens on 127.0.0.1:8080)
    ├── /            → static build of this app (Vite dist/)
    ├── /signin      → 302 to /  (forces a real trip through Cloudflare Access, see §8)
-   └── /api/        → reverse proxy to Bambuddy at 127.0.0.1:8000/api/
-                       (includes the /api/v1/ws WebSocket and MJPEG camera stream)
+   ├── /api/        → reverse proxy to Bambuddy at 127.0.0.1:8000/api/
+   │                   (includes the /api/v1/ws WebSocket and MJPEG camera stream)
+   └── /training/   → capture service at 127.0.0.1:8081 (training photos, §7.6)
 ```
 
 From the browser's point of view everything is **one origin**, so:
@@ -94,7 +95,7 @@ From the browser's point of view everything is **one origin**, so:
 - **openapi-typescript** for API types (§3.5).
 - **TypeScript 5.9**, not 7: typescript-eslint supports TypeScript below 6.1 and openapi-typescript expects 5.x. (Vite's own starter has moved to TypeScript 7 with oxlint; revisit when typescript-eslint catches up.)
 - Lint with ESLint + Prettier; type-check in CI (GitHub Actions: lint, type-check, build).
-- No backend of our own beyond nginx.
+- No backend of our own beyond nginx. One exception, agreed Dec 23, 2026: the **capture service** for training photos (§7.6). The photos have to be taken mid-print, usually with the phone locked, and an iOS home-screen app can't run in the background.
 
 ---
 
@@ -340,6 +341,33 @@ Added Dec 21, 2026, in place of the New tab. No load or unload controls; drying 
 - **WebSocket quirk:** status updates send the tray temperatures (`nozzle_temp_min/max`, `drying_temp`, `drying_time`) as strings (`"55"`, `"0"`), REST as numbers. The app converts them before use.
 - Not `status.ams_mapping`: despite its name it maps AMS units to nozzles, not a print's filaments to trays.
 
+### 7.6 Training photos
+
+Added Dec 23, 2026: photos of the build plate around each push-off, sorted into **empty** and **occupied**, to train a model that tells whether the plate is clear. It's used rarely, so it isn't a tab: **About (ⓘ) → Tools → Training photos**.
+
+**Capture service** (`capture/server.mjs`, its own container next to nginx, §4). One file with no dependencies on Node 24. It follows Bambuddy's WebSocket (`printer_status`, partial updates merged into the last full status from REST) and takes photos with `GET /printers/{id}/camera/snapshot`:
+- **Before:** while the printer is `RUNNING`, the bed target changes to the **marker, 1 °C** (`BED_MARKER`). The end G-code does this as it starts, so the part is still on the plate. Filed straight into `occupied/`.
+- **After:** that same print (same `subtask_name`, within 60 min) goes from `RUNNING` to `FINISH`, so after the push-off. The plate is probably empty, but that has to be checked, so it goes into `unsorted/`. A failed or cancelled print gets no after photo.
+- **Light:** if the chamber light is off, it's turned on (`POST /printers/{id}/chamber-light?on=true`), the camera gets 1.5 s to adjust, and the light goes back off afterwards.
+- **Bed height:** the service can't move the bed, so the end G-code has to hold it at the same height for both photos (below).
+- Each photo is `<id>.jpg` plus `<id>.json`: kind, label, hard-case tags, when it was taken and sorted, the printer, the job and its queue item, plate type, filament, the paired photo, and whether the light was turned on. The folder a photo is in *is* its label: `unsorted/`, `empty/`, `occupied/`, `discarded/`. That's the usual layout for training an image classifier, so `empty/` and `occupied/` can be used as they are.
+- API under `/training/` (nginx passes it on): `GET status`, `GET photos?folder=`, `GET photos/{id}.jpg`, `POST photos/{id}/label` (`{label, tags}`), `POST capture` (`{printer_id}`, for a photo by hand), `GET health`.
+
+**End G-code it relies on** (in Bambuddy's P2S end G-code, around the push-off):
+1. Move the bed to the photo height, the same every time, and wait for the moves to finish (`M400`).
+2. `M140 S1`: the marker. Turning the bed off with `S0` instead would take no photo. Nothing else should set the bed to exactly 1 °C.
+3. Hold still for about 10 s (`G4 S10`), so the status update arrives and the photo is taken before anything moves. `BEFORE_DELAY_MS` can wait a little longer if photos come out blurred.
+4. Push off.
+5. End with the bed back at the photo height. The after photo is taken as soon as the printer reports the print finished.
+
+**Sorting screen** (`src/components/training/TrainingSheet.tsx`). The after photos (and any taken by hand) to sort, oldest first:
+- Swipe **right for empty**, **left for occupied**, or use the buttons. **Discard** files a blurred, dark or blocked photo out of both sets. **Undo** puts the last one back.
+- The before photo of the same print sits beside it for comparison, with the job, time, filament and plate.
+- **Hard case** chips, black on black, thin strings and small parts, tag the photo as it's filed.
+- **Collected:** counts per folder and per hard case, so it's clear which cases need more photos.
+- **Take a photo now** takes one of the plate as it is, for a hard case set up by hand; it joins the ones to sort.
+- Results and problems show in the sheet, not as toasts, which would be hidden behind the open sheet. When the service isn't running, only this screen says so; it doesn't count against the connection to Bambuddy.
+
 ## 8. PWA & mobile details
 
 - Manifest: name "Bambuddy Go", short name "Print", `display: standalone`, `start_url: "/"`, `scope: "/"`, unique `id`, dark theme/background colors, maskable icons + `apple-touch-icon`. **No `orientation`** (a portrait lock would block the landscape camera view). Generate an original simple icon (not Bambu's or Bambuddy's logo).
@@ -365,6 +393,7 @@ Added Dec 21, 2026, in place of the New tab. No load or unload controls; drying 
 - The app has no secrets in it. Protection comes from Cloudflare Access in front of the whole hostname.
 - On the LAN, Bambuddy itself is open: it listens on the VM's port 8000 with its login off, so anyone on my network has full control. Cloudflare Access only protects the internet path. Acceptable at home; noted so it's a conscious choice.
 - With Bambuddy's login off, `GET /printers/` includes each printer's LAN **`access_code`**. It reaches the phone (behind Access) because the app needs that list. The app must never display, log or persist it, and mock fixtures must not contain a real one.
+- The capture service (§7.6) has no login of its own. It listens on `127.0.0.1` only, so it's reached through nginx, behind Access, like the rest. Of `GET /printers/` it keeps each printer's id and name only, never the `access_code`. It serves and moves photos only by id (letters, digits, `-`, `_`), and accepts only the four labels and short lowercase tags.
 - `GET /settings/` returns all of Bambuddy's settings. The app reads `require_plate_clear` and `gcode_snippets` from it for the FarmLoop warnings and keeps nothing else.
 - If I turn on Bambuddy's own login later, the app will need:
   - An API key sent as `X-API-Key` (or `Authorization: Bearer bb_…`), injected by **nginx** from an env var, not stored in the frontend. The key needs `printers:clear_plate` for FarmLoop, since turning on `clears_plate` requires it.
@@ -462,11 +491,16 @@ How the slice step picks presets (ported from Bambuddy's `slicePresetPicker.ts`,
 
 **Status (Dec 23, 2026):** built (§6). The app's own reading and checks were run in Node on three P2S files from Bambu Studio 2.09: a Benchy and a 3-part cereal box clear (back edges at Y 136 and Y 200); the 256 mm-deep poop bin riser is stopped at the back edge, 45.9 mm past Y 210. Each check reads about 75 KB in 4 range requests. In mock mode in a phone-size headless Chromium (24 checks): Benchy queues with FarmLoop on; Hinge test (too tall) queues with both flags off, says by how much, and leaves the remembered choice alone; Phone stand's prime tower (plate 1) and its four instance-copied feet (plate 2) are caught; turning FarmLoop off clears the notice; `?scenario=size-unreadable` fails closed and **Check again** recovers; in the queue, FarmLoop on is refused for Hinge test and Phone stand and goes through for all three Cable clips copies. Waiting on DEPLOY.md §9 step 6, and on the posts being measured.
 
+### Training photos (Dec 23, 2026)
+
+**Status (Dec 23, 2026):** built (§7.6). The capture service against a stand-in Bambuddy (REST and WebSocket, 36 checks): a before photo when the marker is set mid-print and an after photo, paired with it, when that print finishes, with the job's details; none without the marker, for a failed print, or for the marker while idle; the light turned on and back off, or left alone when already on; a camera failure reported with the light restored; photos served, filed, moved back and tagged; bad labels, tags and ids refused; a photo by hand; the counts the same after a restart; Bambuddy down when the service starts (as after a reboot) is reported once and reconnected by itself when it comes up. (Node's WebSocket reports a refused connection with `error` alone, never `close`, so the service retries on either.) The sorting screen in mock mode in a phone-size headless Chromium (44 checks): opened from About; swipes right and left (a short drag files nothing), the buttons, Discard, Undo with its tag kept, the hard-case chips and the counts that follow; Take a photo now; a refused sort comes back to sort and says why (`?scenario=capture-sort-fails`); the service not running (`?scenario=capture-down`) and not reaching Bambuddy (`?scenario=capture-disconnected`). End to end, the dev app (not mock) through its proxy to the real service on a seeded before/after pair (15 checks): both photos load, a swipe moves the files to `empty/` with the tag and sort time in the `.json`, Undo and Discard move them on, and the reason Bambuddy is out of reach shows. Waiting on the end G-code (§7.6) and DEPLOY.md §13.
+
 ---
 
 ## 11. Open items to confirm with me
 
 - The FarmLoop posts' inner edges, for `FARMLOOP_CLEARANCE.minX`/`maxX` in `src/config.ts` (the plate-clip edges, X 5–251 mm, until measured).
+- The bed height for training photos, and the end G-code lines around the push-off that hold it there and set the marker (§7.6).
 - Final hostname (placeholder: `print.jaystoltzfus.com`).
 - Repo name, and whether it's public or private (decides whether the VM pulls an image from GHCR, which needs a token for a private repo, or builds from git).
 - How `cloudflared` runs on the VM: on the host, in a host-network container, or in a bridge-network container (decides the Tunnel target, §3.4).

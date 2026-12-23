@@ -21,7 +21,7 @@ export default tseslint.config(
     },
   },
   {
-    files: ['scripts/**/*.mjs', '*.config.{js,ts}'],
+    files: ['scripts/**/*.mjs', 'capture/**/*.mjs', '*.config.{js,ts}'],
     languageOptions: { globals: globals.node },
   },
   prettier,

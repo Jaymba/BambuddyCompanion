@@ -11,4 +11,24 @@ services:
       # (see "Tunnel target" in DEPLOY.md).
       LISTEN: 127.0.0.1:8080
       BAMBUDDY_UPSTREAM: http://127.0.0.1:8000
+      CAPTURE_UPSTREAM: http://127.0.0.1:8081
+    restart: unless-stopped
+
+  # Takes the training photos of the plate and serves them to the app's
+  # sorting screen through nginx (/training/). Optional: without it, only that
+  # screen is missing. Photos land in ./training, which must belong to user
+  # 1000 (see DEPLOY.md).
+  capture:
+    build: ./capture
+    image: bambuddy-go-capture:latest
+    container_name: bambuddy-go-capture
+    network_mode: host
+    environment:
+      LISTEN: 127.0.0.1:8081
+      BAMBUDDY_URL: http://127.0.0.1:8000
+      DATA_DIR: /data
+      # The bed target the FarmLoop end G-code sets when it starts.
+      BED_MARKER: 1
+    volumes:
+      - ./training:/data
     restart: unless-stopped

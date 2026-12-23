@@ -9,10 +9,11 @@ RUN npm run build
 
 FROM nginx:stable-alpine
 # Defaults match docker-compose.yml: host networking, Bambuddy on the same VM.
-# NGINX_ENVSUBST_FILTER limits template substitution to these two variables.
+# NGINX_ENVSUBST_FILTER limits template substitution to these variables.
 ENV LISTEN=127.0.0.1:8080 \
     BAMBUDDY_UPSTREAM=http://127.0.0.1:8000 \
-    NGINX_ENVSUBST_FILTER='^(LISTEN|BAMBUDDY_UPSTREAM)$'
+    CAPTURE_UPSTREAM=http://127.0.0.1:8081 \
+    NGINX_ENVSUBST_FILTER='^(LISTEN|BAMBUDDY_UPSTREAM|CAPTURE_UPSTREAM)$'
 RUN rm -f /etc/nginx/conf.d/default.conf
 COPY nginx/default.conf.template /etc/nginx/templates/default.conf.template
 COPY --from=build /app/dist /usr/share/nginx/html

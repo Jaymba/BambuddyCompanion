@@ -30,6 +30,7 @@ export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), '')
   const isMock = env.VITE_MOCK === '1'
   const target = env.BAMBUDDY_URL?.replace(/\/+$/, '')
+  const captureTarget = env.CAPTURE_URL?.replace(/\/+$/, '')
 
   if (!isMock && !target && mode !== 'production') {
     console.warn(
@@ -38,9 +39,15 @@ export default defineConfig(({ mode }) => {
   }
 
   // The dev server stands in for nginx: one origin, /api proxied to Bambuddy
-  // on the LAN, including the WebSocket and the MJPEG camera stream.
+  // on the LAN, including the WebSocket and the MJPEG camera stream, and
+  // /training to a capture service when CAPTURE_URL is set.
   const proxy: Record<string, ProxyOptions> | undefined =
-    target && !isMock ? { '/api': { target, changeOrigin: true, ws: true } } : undefined
+    target && !isMock
+      ? {
+          '/api': { target, changeOrigin: true, ws: true },
+          ...(captureTarget ? { '/training': { target: captureTarget } } : {}),
+        }
+      : undefined
 
   return {
     define: {
@@ -89,7 +96,7 @@ export default defineConfig(({ mode }) => {
           // stream the MJPEG camera (see PLAN §8).
           globPatterns: ['**/*.{js,css,html,ico,png,svg,webmanifest}'],
           navigateFallback: '/index.html',
-          navigateFallbackDenylist: [/^\/api\//, /^\/signin/],
+          navigateFallbackDenylist: [/^\/api\//, /^\/signin/, /^\/training\//],
           cleanupOutdatedCaches: true,
         },
       }),

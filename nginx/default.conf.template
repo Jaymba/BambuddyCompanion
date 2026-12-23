@@ -1,6 +1,7 @@
-# Bambuddy Go: serves the app and proxies /api/ to Bambuddy on the same host.
-# ${LISTEN} and ${BAMBUDDY_UPSTREAM} come from the container environment
-# (see docker-compose.yml). Everything else here is plain nginx.
+# Bambuddy Go: serves the app and proxies /api/ to Bambuddy on the same host,
+# and /training/ to the capture service. ${LISTEN}, ${BAMBUDDY_UPSTREAM} and
+# ${CAPTURE_UPSTREAM} come from the container environment (see
+# docker-compose.yml). Everything else here is plain nginx.
 
 map $http_upgrade $connection_upgrade {
     default upgrade;
@@ -107,5 +108,19 @@ server {
         # Stream large 3MF/STL uploads straight through instead of spooling them.
         proxy_request_buffering off;
         proxy_read_timeout 300s;
+    }
+
+    # ---- Capture service (training photos, PLAN §7.6) ----
+
+    # When it isn't running, nginx answers 502 and the app says so.
+    location /training/ {
+        proxy_pass ${CAPTURE_UPSTREAM};
+        proxy_http_version 1.1;
+        proxy_set_header Connection "";
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        client_max_body_size 64k;
+        # "Take a photo now" waits for the light and the camera.
+        proxy_read_timeout 60s;
     }
 }
