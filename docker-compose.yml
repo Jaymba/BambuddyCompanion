@@ -15,9 +15,11 @@ services:
     restart: unless-stopped
 
   # Takes the training photos of the plate and serves them to the app's
-  # sorting screen through nginx (/training/). Optional: without it, only that
-  # screen is missing. Photos land in ./training, which must belong to user
-  # 1000 (see DEPLOY.md).
+  # sorting screen through nginx (/training/), and sends notifications to the
+  # phones that turn them on (/notifications/). Optional: without it, only
+  # those two are missing. Photos land in ./training, which must belong to
+  # user 1000 (see DEPLOY.md). The push keys and the phones signed up are in
+  # the named volume `notifications`.
   capture:
     build: ./capture
     image: bambuddy-go-capture:latest
@@ -27,8 +29,21 @@ services:
       LISTEN: 127.0.0.1:8081
       BAMBUDDY_URL: http://127.0.0.1:8000
       DATA_DIR: /data
+      STATE_DIR: /state
       # The bed target the FarmLoop end G-code sets when it starts.
       BED_MARKER: 1
+      # Notifications (PLAN §7.7). How long the door may stand open while
+      # printing, and how far the bed's cooldown may drift from the end
+      # G-code's wait before a phone is told.
+      DOOR_OPEN_S: 30
+      COOLDOWN_MARGIN_MIN: 2
+      # The bed temperature parts come off at. Leave out to use Bambuddy's
+      # "bed cooled" threshold (Settings → Notifications, default 35 °C).
+      # COOLDOWN_RELEASE_C: 35
     volumes:
       - ./training:/data
+      - notifications:/state
     restart: unless-stopped
+
+volumes:
+  notifications:

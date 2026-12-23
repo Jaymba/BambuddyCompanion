@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import tailwindcss from '@tailwindcss/vite'
@@ -8,6 +9,14 @@ import { VitePWA } from 'vite-plugin-pwa'
 const pkg = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8')) as {
   version: string
 }
+
+// The service worker's notification handlers (PLAN §7.7), imported by the
+// generated sw.js. The hash in the URL changes sw.js whenever they change, so
+// phones pick up a new version the usual way.
+const pushSwHash = createHash('sha256')
+  .update(readFileSync(new URL('./public/push-sw.js', import.meta.url)))
+  .digest('hex')
+  .slice(0, 12)
 
 // Mirrors nginx's `location = /signin { return 302 /; }` so the sign-in flow
 // behaves the same in dev. In production this path forces a real trip through
@@ -40,12 +49,17 @@ export default defineConfig(({ mode }) => {
 
   // The dev server stands in for nginx: one origin, /api proxied to Bambuddy
   // on the LAN, including the WebSocket and the MJPEG camera stream, and
-  // /training to a capture service when CAPTURE_URL is set.
+  // /training and /notifications to a capture service when CAPTURE_URL is set.
   const proxy: Record<string, ProxyOptions> | undefined =
     target && !isMock
       ? {
           '/api': { target, changeOrigin: true, ws: true },
-          ...(captureTarget ? { '/training': { target: captureTarget } } : {}),
+          ...(captureTarget
+            ? {
+                '/training': { target: captureTarget },
+                '/notifications': { target: captureTarget },
+              }
+            : {}),
         }
       : undefined
 
@@ -95,8 +109,16 @@ export default defineConfig(({ mode }) => {
           // worker, so /api data is never served from cache and Safari can
           // stream the MJPEG camera (see PLAN §8).
           globPatterns: ['**/*.{js,css,html,ico,png,svg,webmanifest}'],
+          // Imported, not precached: sw.js loads it itself.
+          globIgnores: ['push-sw.js'],
+          importScripts: [`push-sw.js?v=${pushSwHash}`],
           navigateFallback: '/index.html',
-          navigateFallbackDenylist: [/^\/api\//, /^\/signin/, /^\/training\//],
+          navigateFallbackDenylist: [
+            /^\/api\//,
+            /^\/signin/,
+            /^\/training\//,
+            /^\/notifications\//,
+          ],
           cleanupOutdatedCaches: true,
         },
       }),

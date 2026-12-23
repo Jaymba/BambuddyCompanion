@@ -4,9 +4,9 @@
 // `?scenario=capture-down`: the service isn't running.
 // `?scenario=capture-disconnected`: it runs but can't reach Bambuddy.
 // `?scenario=capture-sort-fails`: every sort is refused (as with a full disk).
+import { CAPTURE_NOT_RUNNING } from '../captureService'
 import { ApiError, OfflineError } from '../errors'
 import {
-  CAPTURE_NOT_RUNNING,
   TRAINING_LABELS,
   type TrainingLabel,
   type TrainingPhoto,
@@ -108,7 +108,7 @@ function status(): TrainingStatus {
 let manualCount = 0
 
 export async function mockTrainingRequest<T>(
-  method: 'GET' | 'POST',
+  method: string,
   path: string,
   body: unknown,
 ): Promise<T> {

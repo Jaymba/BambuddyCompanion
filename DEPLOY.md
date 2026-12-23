@@ -4,7 +4,8 @@ Bambuddy Go runs as one small container on the same machine as Bambuddy. nginx
 in that container serves the app and passes `/api/` through to Bambuddy at
 `127.0.0.1:8000`. Cloudflare Tunnel and Cloudflare Access sit in front, the same
 way they do for Bambuddy. A second small container, the capture service, takes
-the training photos of the plate (§13); nginx passes `/training/` to it.
+the training photos of the plate (§13) and sends notifications to phones
+(§14); nginx passes `/training/` and `/notifications/` to it.
 
 ```
 iPhone ──► print.example.com ──► Cloudflare Access ──► Tunnel ──► nginx :8080 ──► Bambuddy :8000
@@ -209,8 +210,9 @@ These send real commands to the printer. Try them with a short test print.
    an empty plate. Then **Check the plate with the camera** in the _Plate is
    clear_ sheet, or on a FarmLoop job's review, should say whether the plate
    looks empty.
-4. **Notifications.** Set up Notify! as in [NOTIFICATIONS.md](NOTIFICATIONS.md);
-   a Live Activity should appear on the Lock Screen with the next print.
+4. **Notifications.** Bambuddy Go's own notifications: §14. For a Live
+   Activity on the Lock Screen, set up Notify! as in
+   [NOTIFICATIONS.md](NOTIFICATIONS.md); it should appear with the next print.
 
 ## 11. Library tab checklist
 
@@ -305,6 +307,44 @@ If the photos come out blurred because the bed is still moving, add
 `BEFORE_DELAY_MS: 2000` (or `AFTER_DELAY_MS`) under the capture service's
 `environment:` in `docker-compose.yml`, then `docker compose up -d`.
 
+## 14. Notifications
+
+The capture service also sends notifications to the phones that turn them on,
+each with its own choices (PLAN.md §7.7, [NOTIFICATIONS.md](NOTIFICATIONS.md)).
+The server needs to reach the internet (Apple's push service) on port 443.
+
+1. **Update.** If you set up before this was added, pull and rebuild as in
+   _Updating Bambuddy Go_ below. Compose makes the `notifications` volume for
+   the push keys and phones by itself. Then:
+
+   ```sh
+   docker logs bambuddy-go-capture | grep Notifications   # "Notifications: 0 phone(s) signed up"
+   curl -s http://127.0.0.1:8080/notifications/config | head -c 80; echo   # {"public_key":"B…
+   ```
+
+2. **Turn them on.** On the iPhone, open Bambuddy Go from the home screen,
+   **ⓘ → Notifications → Turn on notifications**, and allow them. Five
+   switches appear, all on.
+3. **Test.** **Send a test notification**: it arrives within a few seconds,
+   with the phone locked too. Tap it: Bambuddy Go opens (not Safari).
+4. **Per phone.** On a second phone, turn them on and switch off _Print
+   finished_. The sheet on each says the other phone gets notifications too.
+   Finish a short print: only the first phone is told, with what's next.
+5. **Paused.** Pause a print from the printer's screen. After about 10 s:
+   _… paused_. Resume it.
+6. **Door.** During a print, leave the door open for over 30 s: _Door open on
+   P2S_, once. Close it.
+7. **Cooldown.** After a FarmLoop print with the marker in its end G-code
+   (§13 step 2), the sheet shows _Last: waited …, the bed needed …_ under
+   _Cooldown drifting_. A notification comes only when the two differ by more
+   than 2 min.
+8. **Plate not clear.** Only with plate detection on for the printer in
+   Bambuddy. Leave something on the plate and start a print: it pauses and
+   _Something's on the plate_ arrives, without a separate _paused_.
+
+**Sent lately** at the bottom of the sheet lists the last notifications and how
+many phones got each.
+
 ## Updating Bambuddy Go
 
 1. Commit and push your changes. GitHub Actions checks every push: formatting,
@@ -393,6 +433,15 @@ support TypeScript 7 yet.
   `docker ps` shows `bambuddy-go-capture` running. If it keeps restarting,
   `docker logs bambuddy-go-capture` says why; usually the `training` folder
   isn't writable by user 1000 (§2).
+- **No notifications:** check the phone first: Settings → Notifications →
+  Bambuddy Go allowed, and Focus off. Then **Send a test notification**; a
+  refusal shows in the sheet. `docker logs bambuddy-go-capture | grep -i notif`
+  shows each one sent and how many phones took it. If the test says the push
+  service answered 403, set `VAPID_SUBJECT: https://print.example.com` (your
+  address) under the capture service's `environment:` and `docker compose up -d`.
+- **"Turn notifications on again"** after a rebuild: the `notifications`
+  volume was removed (e.g. `docker compose down -v`), so the push keys are new.
+  Turn them on again on each phone.
 - **No training photos after a print:** `docker logs bambuddy-go-capture`
   shows each trigger. No "End G-code started" line means the end G-code
   didn't set the bed to 1 °C while printing (§13 step 2). A failed or

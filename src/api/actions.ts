@@ -1,5 +1,6 @@
 import { type QueryKey, useMutation, useQueryClient } from '@tanstack/react-query'
 import { ClearanceError, clearanceProblems } from '../lib/farmLoopClearance'
+import { deviceId, getPushClient } from '../lib/push'
 import { applyPositions } from '../lib/queue'
 import { showToast } from '../state/toasts'
 import {
@@ -26,8 +27,15 @@ import {
   updateQueueItems,
 } from './endpoints'
 import { ApiError, OfflineError, SessionExpiredError } from './errors'
+import {
+  deleteNotificationDevice,
+  NotificationsBlockedError,
+  type NotificationPrefs,
+  saveNotificationDevice,
+  sendTestNotification,
+} from './notifications'
 import { getQueueItemPrintSize } from './printSize'
-import { queryKeys } from './queries'
+import { type PhoneNotifications, queryKeys } from './queries'
 import {
   captureTrainingPhoto,
   labelTrainingPhoto,
@@ -324,4 +332,75 @@ export function useTrainingActions() {
   )
   const capture = useAction((printerId: number) => captureTrainingPhoto(printerId), options)
   return { label, capture }
+}
+
+/**
+ * Notifications on this phone (PLAN §7.7). No toasts: they'd be hidden behind
+ * the sheet, so it shows each result and problem itself.
+ */
+export function useNotificationActions(serverKey: string) {
+  const queryClient = useQueryClient()
+  const phoneKey = queryKeys.phoneNotifications(serverKey)
+  const options = {
+    done: () => null,
+    handleError: () => true,
+    refresh: () => [queryKeys.notificationsAll],
+  }
+
+  /** `asking` is the permission prompt, started by the tap itself: iOS refuses one started later. */
+  const turnOn = useAction(async (asking: Promise<NotificationPermission>) => {
+    if ((await asking) !== 'granted') throw new NotificationsBlockedError()
+    const subscription = await getPushClient().subscribe(serverKey)
+    const id = await deviceId(subscription.endpoint)
+    const device = await saveNotificationDevice(id, {
+      subscription: { endpoint: subscription.endpoint, keys: subscription.keys },
+    })
+    // The switches show at once, with the count of phones that includes this one.
+    await queryClient.refetchQueries({ queryKey: queryKeys.notificationConfig })
+    queryClient.setQueryData<PhoneNotifications>(phoneKey, { id, device })
+    return device
+  }, options)
+
+  const turnOff = useAction(async (id: string) => {
+    await getPushClient().unsubscribe()
+    queryClient.setQueryData<PhoneNotifications>(phoneKey, { id: null, device: null })
+    try {
+      await deleteNotificationDevice(id)
+    } catch (err) {
+      // Otherwise the service finds out at its next notification, and forgets the phone then.
+      if (err instanceof SessionExpiredError) throw err
+    }
+    await queryClient.refetchQueries({ queryKey: queryKeys.notificationConfig })
+  }, options)
+
+  // A switch flips at once and flips back if the service refuses. Each change
+  // sends every choice, so the last one to arrive wins.
+  const prefsKey = ['notification-prefs', serverKey]
+  const setPrefs = useMutation({
+    mutationKey: prefsKey,
+    mutationFn: (vars: { id: string; prefs: NotificationPrefs }) =>
+      saveNotificationDevice(vars.id, { prefs: vars.prefs }),
+    onMutate: async ({ prefs }) => {
+      await queryClient.cancelQueries({ queryKey: phoneKey })
+      const previous = queryClient.getQueryData<PhoneNotifications>(phoneKey)
+      if (previous?.device) {
+        queryClient.setQueryData<PhoneNotifications>(phoneKey, {
+          ...previous,
+          device: { ...previous.device, prefs },
+        })
+      }
+      return { previous }
+    },
+    onError: (_err, _vars, context) => {
+      if (context?.previous) queryClient.setQueryData(phoneKey, context.previous)
+    },
+    onSettled: () => {
+      if (queryClient.isMutating({ mutationKey: prefsKey }) <= 1) {
+        void queryClient.invalidateQueries({ queryKey: phoneKey })
+      }
+    },
+  })
+
+  const test = useAction((id: string) => sendTestNotification(id), options)
+  return { turnOn, turnOff, setPrefs, test }
 }

@@ -13,8 +13,8 @@ import type {
 // 1.4.0. Only the fields the UI reads are filled in, hence the casts.
 //
 // Add `?scenario=` idle, plate, failed, offline, farmloop-off, slice-fail,
-// plate-uncalibrated, drying, dry-blocked, dry-pullout, makerworld-signed-out or
-// size-unreadable to the URL to see other states.
+// plate-uncalibrated, drying, dry-blocked, dry-pullout, makerworld-signed-out,
+// size-unreadable or plate-check-off to the URL to see other states.
 
 export const mockVersion: BambuddyVersion = { version: '1.4.0-mock', repo: 'maziggy/bambuddy' }
 
@@ -27,6 +27,9 @@ export const mockPrinters: Printer[] = [
     is_active: true,
     require_plate_clear: null,
     camera_rotation: 0,
+    // Bambuddy's camera check before each print (the "plate not clear" notification).
+    plate_detection_enabled:
+      new URLSearchParams(window.location.search).get('scenario') !== 'plate-check-off',
   } as unknown as Printer,
 ]
 

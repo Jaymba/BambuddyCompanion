@@ -1,5 +1,5 @@
 # Bambuddy Go: serves the app and proxies /api/ to Bambuddy on the same host,
-# and /training/ to the capture service. ${LISTEN}, ${BAMBUDDY_UPSTREAM} and
+# and /training/ and /notifications/ to the capture service. ${LISTEN}, ${BAMBUDDY_UPSTREAM} and
 # ${CAPTURE_UPSTREAM} come from the container environment (see
 # docker-compose.yml). Everything else here is plain nginx.
 
@@ -58,6 +58,10 @@ server {
     }
     location = /manifest.webmanifest {
         default_type application/manifest+json;
+        add_header Cache-Control "no-cache";
+    }
+    # The service worker's notification handlers (imported by sw.js).
+    location = /push-sw.js {
         add_header Cache-Control "no-cache";
     }
 
@@ -122,5 +126,20 @@ server {
         client_max_body_size 64k;
         # "Take a photo now" waits for the light and the camera.
         proxy_read_timeout 60s;
+    }
+
+    # ---- Capture service: notifications (PLAN §7.7) ----
+
+    # The phone's address goes to the push services as this server's contact.
+    location /notifications/ {
+        proxy_pass ${CAPTURE_UPSTREAM};
+        proxy_http_version 1.1;
+        proxy_set_header Connection "";
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $forwarded_proto;
+        client_max_body_size 64k;
+        # A test notification waits for the push service.
+        proxy_read_timeout 30s;
     }
 }

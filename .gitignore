@@ -8,6 +8,10 @@ dev-dist/
 /training/
 /capture/training/
 
+# Notification keys and signed-up phones, when the capture service runs locally
+/notifications/
+/capture/notifications/
+
 # Local settings (holds the LAN address of Bambuddy)
 .env.local
 .env.*.local

@@ -1,3 +1,4 @@
+import { setPushClient } from '../lib/push'
 import { setSocketFactory } from './socket'
 import { setTransport } from './transport'
 
@@ -12,5 +13,7 @@ export async function setupApi(): Promise<void> {
     const mock = await import('./mock')
     setTransport(mock.mockTransport)
     setSocketFactory(mock.createMockSocket)
+    const { mockPushClient } = await import('./mock/notifications')
+    setPushClient(mockPushClient)
   }
 }

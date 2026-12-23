@@ -3,7 +3,7 @@
 A mobile-first PWA for checking on and running a Bambu printer from your phone,
 built on a self-hosted [Bambuddy](https://github.com/maziggy/bambuddy) instance.
 See [PLAN.md](PLAN.md) for the design and phases, [DEPLOY.md](DEPLOY.md) to run it,
-[NOTIFICATIONS.md](NOTIFICATIONS.md) for phone alerts and [SHORTCUTS.md](SHORTCUTS.md)
+[NOTIFICATIONS.md](NOTIFICATIONS.md) for notifications and [SHORTCUTS.md](SHORTCUTS.md)
 for Siri and Shortcuts ideas.
 
 ## Development
@@ -19,10 +19,13 @@ npm run dev                  # http://localhost:5173, /api proxied to Bambuddy
 `.env.local` is ignored by git. It's only used by the dev server and `gen:api`;
 the deployed app reaches Bambuddy through nginx on the same VM.
 
-The training photos screen (**ⓘ → Training photos**) talks to the capture
-service in `capture/`, not to Bambuddy. To use it in dev, run the service
-(`node capture/server.mjs` from here, with `BAMBUDDY_URL` set; photos go in
-`training/`, which git ignores) and set `CAPTURE_URL` in `.env.local`.
+The training photos and notifications screens (**ⓘ → Training photos**,
+**ⓘ → Notifications**) talk to the capture service in `capture/`, not to
+Bambuddy. To use them in dev, run the service (`node capture/server.mjs` from
+here, with `BAMBUDDY_URL` set; photos go in `training/` and the push keys in
+`notifications/`, which git ignores) and set `CAPTURE_URL` in `.env.local`.
+Turning notifications on needs a production build on HTTPS, so in dev the sheet
+only says so; mock mode fakes the phone's side.
 
 The dev server also listens on your LAN, so you can open it on your phone at
 `http://<this-pc's-ip>:5173`. The service worker and home-screen install only
@@ -39,7 +42,9 @@ printer commands can go out. Commands change the local fixtures instead, so ever
 `?scenario=` and one of `idle`, `plate`, `failed`, `offline`, `farmloop-off`,
 `slice-fail`, `plate-uncalibrated` or `size-unreadable` to the URL to see other states;
 `capture-down`, `capture-disconnected` and `capture-sort-fails` are for the
-training photos screen.
+training photos screen; `notify-down`, `notify-install`, `notify-unsupported`,
+`notify-denied`, `notify-test-fails` and `plate-check-off` for the
+notifications screen.
 
 ### Scripts
 
@@ -60,7 +65,9 @@ src/
   live/         WebSocket → query cache wiring
   state/        Connection state (live / offline / session expired)
   lib/          Formatting, stored preferences, AMS trays, filament matching, queue logic
-  components/   UI by tab: printer/ + camera/, queue/, library/, newprint/; training/ (from About); shared bits in ui/
-capture/        Capture service for training photos (its own container)
+  lib/push.ts   The browser's push subscription (Web Push)
+  components/   UI by tab: printer/ + camera/, queue/, library/, newprint/; training/ and notifications/ (from About); shared bits in ui/
+public/push-sw.js  Push handling, imported into the generated service worker
+capture/        Capture service for training photos and notifications (its own container)
 nginx/          nginx config template used by the Docker image
 ```

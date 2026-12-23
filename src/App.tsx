@@ -7,6 +7,7 @@ import { ComingSoon } from './components/ComingSoon'
 import { Header } from './components/Header'
 import { LibraryView } from './components/library/LibraryView'
 import { NewPrintView } from './components/newprint/NewPrintView'
+import { NotificationsSheet } from './components/notifications/NotificationsSheet'
 import { OfflineBanner } from './components/OfflineBanner'
 import { PrinterView } from './components/printer/PrinterView'
 import { QueueView } from './components/queue/QueueView'
@@ -29,6 +30,7 @@ export default function App() {
   const [tab, setTab] = useState<Tab>('printer')
   const [aboutOpen, setAboutOpen] = useState(false)
   const [trainingOpen, setTrainingOpen] = useState(false)
+  const [notificationsOpen, setNotificationsOpen] = useState(false)
   /**
    * A print being set up from the Library (Print…). It takes the Library tab's
    * place until it's queued or cancelled, and stays mounted on other tabs so a
@@ -117,11 +119,16 @@ export default function App() {
       <AboutSheet
         open={aboutOpen}
         onClose={() => setAboutOpen(false)}
+        onOpenNotifications={() => {
+          setAboutOpen(false)
+          setNotificationsOpen(true)
+        }}
         onOpenTraining={() => {
           setAboutOpen(false)
           setTrainingOpen(true)
         }}
       />
+      <NotificationsSheet open={notificationsOpen} onClose={() => setNotificationsOpen(false)} />
       <TrainingSheet open={trainingOpen} onClose={() => setTrainingOpen(false)} />
     </div>
   )

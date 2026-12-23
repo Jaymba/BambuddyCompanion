@@ -1,5 +1,6 @@
 // @ts-check
-// Bambuddy Go capture service: training photos of the build plate (PLAN §7.6).
+// Bambuddy Go capture service: training photos of the build plate (PLAN §7.6)
+// and notifications to phones (PLAN §7.7, in notifications.mjs).
 //
 // Photos have to be taken mid-print, usually with the phone locked, so this
 // runs next to nginx on the Bambuddy server. It follows Bambuddy's live status
@@ -16,14 +17,26 @@
 // Photos live in DATA_DIR as <id>.jpg plus <id>.json (what was printing, when,
 // the label and any hard-case tags), one folder per label: unsorted, empty,
 // occupied, discarded. The app reads and sorts them through /training/ (nginx
-// passes that path here).
+// passes that path here). Notifications follow the same live status, and the
+// app sets them up through /notifications/.
 //
 // No dependencies: Node 22+ (global fetch and WebSocket).
 
 import { createReadStream } from 'node:fs'
-import { mkdir, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
+import { mkdir, readdir, readFile, rename, rm } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { join } from 'node:path'
+import {
+  HttpError,
+  errorText,
+  log,
+  numberSetting,
+  readJson,
+  sendJson,
+  sleep,
+  writeAtomic,
+} from './common.mjs'
+import { createNotifications } from './notifications.mjs'
 
 // ---- Settings ----------------------------------------------------------------
 
@@ -33,6 +46,8 @@ const BAMBUDDY_URL = (env.BAMBUDDY_URL ?? 'http://127.0.0.1:8000').replace(/\/+$
 const BAMBUDDY_API_KEY = env.BAMBUDDY_API_KEY || null
 const [HOST, PORT] = (env.LISTEN ?? '127.0.0.1:8081').split(':')
 const DATA_DIR = env.DATA_DIR ?? './training'
+/** Notification keys and the phones signed up (notifications.mjs). */
+const STATE_DIR = env.STATE_DIR ?? './notifications'
 /** The bed target (°C) the end G-code sets when it starts. */
 const BED_MARKER = numberSetting('BED_MARKER', 1)
 /** After switching the light on, give the camera's exposure time to settle. */
@@ -48,23 +63,6 @@ const FOLDERS = /** @type {const} */ (['unsorted', 'empty', 'occupied', 'discard
 const ID_PATTERN = /^[\w-]{1,80}$/
 const TAG_PATTERN = /^[a-z0-9-]{1,32}$/
 const MAX_TAGS = 8
-
-/**
- * @param {string} name
- * @param {number} fallback
- */
-function numberSetting(name, fallback) {
-  const value = Number(env[name] ?? fallback)
-  if (!Number.isFinite(value) || value < 0) throw new Error(`${name} must be a number ≥ 0`)
-  return value
-}
-
-/** @param {unknown[]} parts */
-function log(...parts) {
-  console.log(new Date().toISOString(), ...parts)
-}
-
-const sleep = (/** @type {number} */ ms) => new Promise((resolve) => setTimeout(resolve, ms))
 
 // ---- Photos on disk ------------------------------------------------------------
 
@@ -94,12 +92,6 @@ const photos = new Map()
 
 const jpgPath = (/** @type {Photo} */ photo) => join(DATA_DIR, photo.label, `${photo.id}.jpg`)
 const jsonPath = (/** @type {Photo} */ photo) => join(DATA_DIR, photo.label, `${photo.id}.json`)
-
-/** @param {string} path @param {string | Uint8Array} data */
-async function writeAtomic(path, data) {
-  await writeFile(`${path}.tmp`, data)
-  await rename(`${path}.tmp`, path)
-}
 
 /** Reads every folder into `photos`. Files moved by hand keep the label of the folder they're in. */
 async function loadPhotos() {
@@ -196,11 +188,6 @@ const health = {
   lastCapture: null,
 }
 
-/** @param {unknown} err */
-function errorText(err) {
-  return err instanceof Error ? err.message : String(err)
-}
-
 /** @param {string} what @param {unknown} err */
 function recordError(what, err) {
   const message = `${what}: ${errorText(err)}`
@@ -249,6 +236,15 @@ async function currentJob(printerId) {
 const bedTarget = (status) => status?.temperatures?.bed_target
 const isMarker = (/** @type {unknown} */ target) =>
   typeof target === 'number' && Math.abs(target - BED_MARKER) < 0.5
+
+const notifications = createNotifications({
+  printers,
+  bambuddyJson,
+  isMarker,
+  bedMarker: BED_MARKER,
+  bambuddyState: () => health.bambuddy,
+  stateDir: STATE_DIR,
+})
 
 /**
  * Takes one photo on a printer, with the light on.
@@ -371,7 +367,11 @@ function onStatusChange(printer, prev, next) {
 
 /** @param {any} message */
 async function onSocketMessage(message) {
-  if (message?.type !== 'printer_status' || typeof message.printer_id !== 'number') return
+  if (message?.type !== 'printer_status') {
+    notifications.onMessage(message)
+    return
+  }
+  if (typeof message.printer_id !== 'number') return
   let printer = printers.get(message.printer_id)
   if (!printer) {
     await refreshPrinters() // A printer added since we connected.
@@ -386,6 +386,11 @@ async function onSocketMessage(message) {
   if (data.temperatures) next.temperatures = { ...prev?.temperatures, ...data.temperatures }
   printer.status = next
   onStatusChange(printer, prev, next)
+  try {
+    notifications.onStatus(printer, prev, next)
+  } catch (err) {
+    recordError('Notifications', err)
+  }
 }
 
 /** Bambuddy's live updates, reconnecting with backoff. */
@@ -400,6 +405,7 @@ function connect(attempt = 0) {
       await refreshPrinters()
       health.bambuddy = 'connected'
       log(`Watching ${printers.size} printer(s) at ${BAMBUDDY_URL}`)
+      notifications.onConnected()
     } catch (err) {
       recordError('Reading the printers', err)
     }
@@ -443,39 +449,8 @@ function connect(attempt = 0) {
 
 // ---- HTTP API for the app (under /training/) -----------------------------------
 
-/** @typedef {import('node:http').IncomingMessage} Req */
-/** @typedef {import('node:http').ServerResponse} Res */
-
-class HttpError extends Error {
-  /** @param {number} status @param {string} message */
-  constructor(status, message) {
-    super(message)
-    this.status = status
-  }
-}
-
-/** @param {Res} res @param {number} status @param {unknown} body */
-function sendJson(res, status, body) {
-  res.writeHead(status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' })
-  res.end(JSON.stringify(body))
-}
-
-/** @param {Req} req @returns {Promise<any>} */
-async function readJson(req) {
-  let size = 0
-  /** @type {Buffer[]} */
-  const chunks = []
-  for await (const chunk of req) {
-    size += chunk.length
-    if (size > 16 * 1024) throw new HttpError(413, 'Too much data.')
-    chunks.push(chunk)
-  }
-  try {
-    return chunks.length ? JSON.parse(Buffer.concat(chunks).toString('utf8')) : {}
-  } catch {
-    throw new HttpError(400, 'That isn’t JSON.')
-  }
-}
+/** @typedef {import('./common.mjs').Req} Req */
+/** @typedef {import('./common.mjs').Res} Res */
 
 /** @param {string} id */
 function findPhoto(id) {
@@ -516,6 +491,7 @@ async function route(req, res) {
     return res.end('ok\n')
   }
   if (method === 'GET' && path === '/training/status') return sendJson(res, 200, status())
+  if (path.startsWith('/notifications/')) return notifications.route(req, res, url)
 
   if (method === 'GET' && path === '/training/photos') {
     const folder = url.searchParams.get('folder') ?? 'unsorted'
@@ -594,6 +570,15 @@ try {
   process.exit(1)
 }
 log(`${photos.size} photo(s) in ${DATA_DIR}`)
+
+try {
+  await notifications.start()
+} catch (err) {
+  console.error(
+    `Can't use ${STATE_DIR}: ${errorText(err)}. It must be writable by this service (in Docker, user 1000).`,
+  )
+  process.exit(1)
+}
 
 createServer((req, res) => {
   route(req, res).catch((err) => {

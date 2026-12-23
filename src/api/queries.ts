@@ -1,7 +1,14 @@
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query'
 import { QUEUE_REFRESH_FAST_MS, QUEUE_REFRESH_MS } from '../config'
+import { deviceId, getPushClient } from '../lib/push'
 import { PREVIOUS_FAILED_MESSAGE } from '../lib/queue'
 import { useConnection } from '../state/connection'
+import { ApiError } from './errors'
+import {
+  getNotificationConfig,
+  getNotificationDevice,
+  type NotificationDevice,
+} from './notifications'
 import { getPrintSize } from './printSize'
 import { getTrainingPhotos, getTrainingStatus, type TrainingLabel } from './training'
 import {
@@ -69,6 +76,10 @@ export const queryKeys = {
   trainingAll: ['training'] as const,
   trainingStatus: ['training', 'status'] as const,
   trainingPhotos: (folder: TrainingLabel) => ['training', 'photos', folder] as const,
+  /** Notifications (PLAN §7.7): the service's settings, and this phone's sign-up. */
+  notificationsAll: ['notifications'] as const,
+  notificationConfig: ['notifications', 'config'] as const,
+  phoneNotifications: (serverKey: string) => ['notifications', 'phone', serverKey] as const,
 }
 
 export function useVersion() {
@@ -322,6 +333,49 @@ export function useTrainingPhotos(folder: TrainingLabel) {
   return useQuery({
     queryKey: queryKeys.trainingPhotos(folder),
     queryFn: () => getTrainingPhotos(folder),
+    retry: false,
+  })
+}
+
+/** The notification service's settings, recent notifications and measured cooldowns. */
+export function useNotificationConfig() {
+  return useQuery({
+    queryKey: queryKeys.notificationConfig,
+    queryFn: getNotificationConfig,
+    refetchInterval: 30_000,
+    retry: false,
+  })
+}
+
+/**
+ * This phone's notifications: signed up (`device`), or not. A subscription
+ * made with other keys, or one the service has forgotten, counts as not: the
+ * phone turns them on again.
+ */
+export interface PhoneNotifications {
+  id: string | null
+  device: NotificationDevice | null
+}
+
+async function getPhoneNotifications(serverKey: string): Promise<PhoneNotifications> {
+  const push = getPushClient()
+  if (push.support() !== 'ok' || push.permission() !== 'granted') return { id: null, device: null }
+  const subscription = await push.current()
+  if (!subscription) return { id: null, device: null }
+  const id = await deviceId(subscription.endpoint)
+  if (subscription.serverKey && subscription.serverKey !== serverKey) return { id, device: null }
+  try {
+    return { id, device: await getNotificationDevice(id) }
+  } catch (err) {
+    if (err instanceof ApiError && err.status === 404) return { id, device: null }
+    throw err
+  }
+}
+
+export function usePhoneNotifications(serverKey: string) {
+  return useQuery({
+    queryKey: queryKeys.phoneNotifications(serverKey),
+    queryFn: () => getPhoneNotifications(serverKey),
     retry: false,
   })
 }

@@ -14,21 +14,30 @@ import { Sheet } from './ui/Sheet'
 export function AboutSheet({
   open,
   onClose,
+  onOpenNotifications,
   onOpenTraining,
 }: {
   open: boolean
   onClose: () => void
+  /** Opens this phone's notification settings (PLAN §7.7) in place of this sheet. */
+  onOpenNotifications: () => void
   /** Opens the training photos (PLAN §7.6) in place of this sheet. */
   onOpenTraining: () => void
 }) {
   return (
     <Sheet open={open} onClose={onClose} title="About">
-      <AboutContent onOpenTraining={onOpenTraining} />
+      <AboutContent onOpenNotifications={onOpenNotifications} onOpenTraining={onOpenTraining} />
     </Sheet>
   )
 }
 
-function AboutContent({ onOpenTraining }: { onOpenTraining: () => void }) {
+function AboutContent({
+  onOpenNotifications,
+  onOpenTraining,
+}: {
+  onOpenNotifications: () => void
+  onOpenTraining: () => void
+}) {
   const version = useVersion()
   const printers = usePrinters()
   const mismatch =
@@ -79,23 +88,36 @@ function AboutContent({ onOpenTraining }: { onOpenTraining: () => void }) {
 
       <section className="space-y-2">
         <h3 className="text-sm font-semibold tracking-wide text-muted uppercase">Tools</h3>
-        <button
-          type="button"
+        <ToolRow
+          title="Notifications"
+          hint="Choose what this phone is told about"
+          onClick={onOpenNotifications}
+        />
+        <ToolRow
+          title="Training photos"
+          hint="Sort the plate photos taken around each push-off"
           onClick={onOpenTraining}
-          className="flex min-h-12 w-full items-center justify-between gap-3 rounded-xl border border-line bg-surface-2 px-4 py-2 text-left active:opacity-80"
-        >
-          <span className="min-w-0">
-            <span className="block font-medium">Training photos</span>
-            <span className="block text-sm text-muted">
-              Sort the plate photos taken around each push-off
-            </span>
-          </span>
-          <span aria-hidden className="text-xl text-muted">
-            ›
-          </span>
-        </button>
+        />
       </section>
     </div>
+  )
+}
+
+function ToolRow({ title, hint, onClick }: { title: string; hint: string; onClick: () => void }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className="flex min-h-12 w-full items-center justify-between gap-3 rounded-xl border border-line bg-surface-2 px-4 py-2 text-left active:opacity-80"
+    >
+      <span className="min-w-0">
+        <span className="block font-medium">{title}</span>
+        <span className="block text-sm text-muted">{hint}</span>
+      </span>
+      <span aria-hidden className="text-xl text-muted">
+        ›
+      </span>
+    </button>
   )
 }
 

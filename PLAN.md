@@ -48,7 +48,8 @@ Bambuddy VM : nginx container (host networking, listens on 127.0.0.1:8080)
    ├── /signin      → 302 to /  (forces a real trip through Cloudflare Access, see §8)
    ├── /api/        → reverse proxy to Bambuddy at 127.0.0.1:8000/api/
    │                   (includes the /api/v1/ws WebSocket and MJPEG camera stream)
-   └── /training/   → capture service at 127.0.0.1:8081 (training photos, §7.6)
+   ├── /training/   → capture service at 127.0.0.1:8081 (training photos, §7.6)
+   └── /notifications/ → the same capture service (notifications, §7.7)
 ```
 
 From the browser's point of view everything is **one origin**, so:
@@ -95,7 +96,7 @@ From the browser's point of view everything is **one origin**, so:
 - **openapi-typescript** for API types (§3.5).
 - **TypeScript 5.9**, not 7: typescript-eslint supports TypeScript below 6.1 and openapi-typescript expects 5.x. (Vite's own starter has moved to TypeScript 7 with oxlint; revisit when typescript-eslint catches up.)
 - Lint with ESLint + Prettier; type-check in CI (GitHub Actions: lint, type-check, build).
-- No backend of our own beyond nginx. One exception, agreed Dec 23, 2026: the **capture service** for training photos (§7.6). The photos have to be taken mid-print, usually with the phone locked, and an iOS home-screen app can't run in the background.
+- No backend of our own beyond nginx. One exception, agreed Dec 23, 2026: the **capture service** for training photos (§7.6). The photos have to be taken mid-print, usually with the phone locked, and an iOS home-screen app can't run in the background. The same service sends the app's notifications (§7.7, also Dec 23), for the same reason.
 
 ---
 
@@ -368,11 +369,37 @@ Added Dec 23, 2026: photos of the build plate around each push-off, sorted into 
 - **Take a photo now** takes one of the plate as it is, for a hard case set up by hand; it joins the ones to sort.
 - Results and problems show in the sheet, not as toasts, which would be hidden behind the open sheet. When the service isn't running, only this screen says so; it doesn't count against the connection to Bambuddy.
 
+### 7.7 Notifications
+
+Added Dec 23, 2026: Web Push notifications to each phone that turns them on, with its own choice of events. **About (ⓘ) → Tools → Notifications.** User guide: [NOTIFICATIONS.md](NOTIFICATIONS.md). Clip saved is left out while clip recording is parked (branch `clip-recording`).
+
+**Sending** (`capture/notifications.mjs` and `capture/webpush.mjs`, in the capture service, §7.6). Web Push with VAPID (RFC 8292) and `aes128gcm` encryption (RFC 8291), on `node:crypto` alone. The keys are made on first start; they and the phones are kept in `STATE_DIR` (the `notifications` volume), the private key owner-only. A phone the push service no longer knows (404/410) is forgotten. The same notification isn't sent twice within a minute.
+
+| Event | Source |
+|---|---|
+| **Print finished** | WebSocket `print_complete` with `completed`. 4 s later it reads `awaiting_plate_clear` and the pending queue for what's next: *clear the plate to start the next job (N waiting)*, *ready to come off the plate*, or *the next job starts by itself*. |
+| **Plate not clear** | WebSocket `plate_not_empty` (Bambuddy's camera check paused the print). The pause it caused isn't announced again. The sheet warns when `plate_detection_enabled` is off for a printer. |
+| **Door problem** | `door_open` for `DOOR_OPEN_S` (30 s) while `RUNNING` or `PREPARE`, once per opening. HMS codes `03009600…` (door open, paused for the door, Hall sensor faults) and print errors `0300404B`, `0300800F`, `03008042` (paused or stopped for the door), each once while it shows. |
+| **Job paused or failed** | `PAUSE` lasting 10 s, with the HMS reasons, progress and layer; `print_complete` with `failed` or `aborted`; WebSocket `queue_item_failed`. Phones with this on also get plate and door stops. |
+| **Cooldown drifting** | Below. |
+
+**Cooldown.** The wait in the FarmLoop end G-code (§6) is fixed; the bed's cooldown changes with the room. On each print the service follows the bed from its target dropping below the release temperature while `RUNNING` (the printer's own end G-code turning it off):
+- **Waited:** until the bed target becomes the marker, `M140 S1` (`BED_MARKER`, §7.6), just before the push-off.
+- **Needed:** until the bed reaches the **release temperature**: Bambuddy's `bed_cooled_threshold` (35 °C by default, read hourly), or `COOLDOWN_RELEASE_C`. If the bed heats again first, or 30 min pass after the marker, it's estimated: Newton cooling toward the chamber temperature, or a straight line from the last minute's samples.
+- When they differ by more than `COOLDOWN_MARGIN_MIN` (2), it says *too short* (with the bed's temperature at the push-off) or *longer than needed*, when the direction changes and then at most daily. The last 20 measurements are kept; the sheet shows the latest. Prints without the marker aren't measured.
+
+**API** under `/notifications/` (nginx passes it on): `GET config` (public key, Bambuddy connection, phone count, door and cooldown settings, cooldown history, recent notifications), `GET|PUT|DELETE devices/{id}` (id = the first 22 characters of the base64url SHA-256 of the subscription endpoint, so a phone finds itself without storing anything; `PUT {subscription?, prefs?}`), `POST devices/{id}/test`, `POST replace` (`{old_endpoint, subscription}`, from the service worker's `pushsubscriptionchange`).
+
+**In the app:**
+- `public/push-sw.js`, imported into the generated service worker (`importScripts` with a content hash so a change reaches installed apps): shows each push, opens or focuses the app on a tap, and renews a subscription the browser replaced.
+- `src/lib/push.ts` wraps the browser (`PushManager`, permission, standalone check); mock mode swaps in a fake.
+- The sheet (`src/components/notifications/NotificationsSheet.tsx`) explains what's needed when it can't work: iOS asks for a home-screen app (iOS 16.4+), permission denied points to Settings. The permission request starts from the tap, as iOS requires. Each switch saves at once (optimistic, rolled back on failure). Also: the last cooldown measurement, a last-error warning, Send a test notification, Turn off on this phone, how many other phones are signed up, and the last notifications sent.
+
 ## 8. PWA & mobile details
 
 - Manifest: name "Bambuddy Go", short name "Print", `display: standalone`, `start_url: "/"`, `scope: "/"`, unique `id`, dark theme/background colors, maskable icons + `apple-touch-icon`. **No `orientation`** (a portrait lock would block the landscape camera view). Generate an original simple icon (not Bambu's or Bambuddy's logo).
 - iOS: status-bar style, safe-area insets (`env(safe-area-inset-*)`), no 300ms tap delay issues, inputs at ≥16px to avoid zoom. (`apple-mobile-web-app-capable` is legacy; the manifest is what iOS uses now, but the meta tag is harmless.)
-- **Service worker:** precache the app shell only. **Register no runtime routes for `/api/`**: requests that match no route never go through the service worker, which keeps camera streaming working in Safari and ensures printer data is never served from cache. (A Workbox `NetworkOnly` route would still pass requests through the service worker.) Add `/signin` and `/api/` to `navigateFallbackDenylist`.
+- **Service worker:** precache the app shell only. **Register no runtime routes for `/api/`**: requests that match no route never go through the service worker, which keeps camera streaming working in Safari and ensures printer data is never served from cache. (A Workbox `NetworkOnly` route would still pass requests through the service worker.) Add `/signin` and `/api/` to `navigateFallbackDenylist` (later `/training/` and `/notifications/` too). The one addition is `push-sw.js` for notifications (§7.7), imported with `importScripts`; it handles push events only, no fetches.
 - **Updates:** iOS checks for a new service worker only when a home-screen app is launched from cold, never when it comes back from the background, and that launch is already running the old version from the precache. So the service worker is built in prompt mode (a new version waits) and the app registers it itself (`src/state/updates.ts`).
   - It checks at launch, on every return to the screen (at most every 15 s) and hourly while open.
   - It switches with a reload when nothing would be lost: within 20 s of coming on screen, where the reload reads as part of opening the app, or once in the background. It never switches with a sheet open, an action or upload under way, a print being set up, or the camera full screen.
@@ -394,7 +421,8 @@ Added Dec 23, 2026: photos of the build plate around each push-off, sorted into 
 - On the LAN, Bambuddy itself is open: it listens on the VM's port 8000 with its login off, so anyone on my network has full control. Cloudflare Access only protects the internet path. Acceptable at home; noted so it's a conscious choice.
 - With Bambuddy's login off, `GET /printers/` includes each printer's LAN **`access_code`**. It reaches the phone (behind Access) because the app needs that list. The app must never display, log or persist it, and mock fixtures must not contain a real one.
 - The capture service (§7.6) has no login of its own. It listens on `127.0.0.1` only, so it's reached through nginx, behind Access, like the rest. Of `GET /printers/` it keeps each printer's id and name only, never the `access_code`. It serves and moves photos only by id (letters, digits, `-`, `_`), and accepts only the four labels and short lowercase tags.
-- `GET /settings/` returns all of Bambuddy's settings. The app reads `require_plate_clear` and `gcode_snippets` from it for the FarmLoop warnings and keeps nothing else.
+- `GET /settings/` returns all of Bambuddy's settings. The app reads `require_plate_clear` and `gcode_snippets` from it for the FarmLoop warnings and keeps nothing else. The capture service reads `bed_cooled_threshold` from it for notifications (§7.7) and keeps nothing else.
+- Notifications (§7.7): the routes are behind Access like the rest, with no login of their own. The VAPID private key stays on the server, in the `notifications` volume (mode 0600). A phone's subscription is accepted only for an `https://` endpoint (loopback `http://` too, for tests), with keys of the right size, and is never returned by the API. Notifications carry the printer's name, job, temperatures and reasons, encrypted end to end through Apple's push service.
 - If I turn on Bambuddy's own login later, the app will need:
   - An API key sent as `X-API-Key` (or `Authorization: Bearer bb_…`), injected by **nginx** from an env var, not stored in the frontend. The key needs `printers:clear_plate` for FarmLoop, since turning on `clears_plate` requires it.
   - A camera stream token from `POST /printers/camera/stream-token` (60-minute token, appended as `?token=`).
@@ -447,7 +475,7 @@ Stop after each phase for me to test on my iPhone.
 
 ### Phase 4 — Polish
 
-**Status (Dec 20, 2026):** built. In mock mode (15 checks): an STL and an unsliced 3MF go through the slice step with the right defaults, a loaded spool sets its preset, progress shows, the sliced file carries on through the usual steps, a failed slice explains itself, the plate check reads "looks empty" or explains that calibration is missing. Against my Bambuddy, read-only: my STL gets *Bambu Lab P2S 0.4 nozzle*, *0.20mm Standard @BBL P2S* and the preset for the spool in use; my unsliced P2S_Final asks for its plate, then offers "Use the file's own settings" (on). Notifications: [NOTIFICATIONS.md](NOTIFICATIONS.md) recommends **Notify!** (Live Activities), with ntfy for photos. Shortcuts: [SHORTCUTS.md](SHORTCUTS.md). Waiting on the checklist in DEPLOY.md §10.
+**Status (Dec 20, 2026):** built. In mock mode (15 checks): an STL and an unsliced 3MF go through the slice step with the right defaults, a loaded spool sets its preset, progress shows, the sliced file carries on through the usual steps, a failed slice explains itself, the plate check reads "looks empty" or explains that calibration is missing. Against my Bambuddy, read-only: my STL gets *Bambu Lab P2S 0.4 nozzle*, *0.20mm Standard @BBL P2S* and the preset for the spool in use; my unsliced P2S_Final asks for its plate, then offers "Use the file's own settings" (on). Notifications: [NOTIFICATIONS.md](NOTIFICATIONS.md) recommended **Notify!** (Live Activities), with ntfy for photos (since Dec 23, the app sends its own, §7.7). Shortcuts: [SHORTCUTS.md](SHORTCUTS.md). Waiting on the checklist in DEPLOY.md §10.
 
 How the slice step picks presets (ported from Bambuddy's `slicePresetPicker.ts`, compatibility simplified to `compatible_printers` plus the "@BBL <model>" in the name):
 - **Printer:** the one the 3MF was made with, else "Bambu Lab <model> <nozzle> nozzle".
@@ -458,7 +486,7 @@ How the slice step picks presets (ported from Bambuddy's `slicePresetPicker.ts`,
 
 - Slicing flow for STL and unsliced 3MF, including the preset step (§7.3). STEP shows why it can't be sliced.
 - Camera plate check before starting a FarmLoop job.
-- **Notifications:** use Bambuddy's built-in providers instead of building Web Push, which would need a server with signing keys (VAPID) and contradicts "no backend beyond nginx". Bambuddy supports ntfy, Pushover, Bark, Telegram, Gotify and others, plus **Notify!**, an iOS app with Live Activities and Lock Screen widgets. Recommend one and document the setup; note that iOS opens notification links in Safari, not in the home-screen app.
+- **Notifications:** use Bambuddy's built-in providers instead of building Web Push, which would need a server with signing keys (VAPID) and contradicts "no backend beyond nginx". *(Changed Dec 23, 2026: with the capture service in place, the app sends its own, §7.7. Notify! stays as an option for Live Activities.)* Bambuddy supports ntfy, Pushover, Bark, Telegram, Gotify and others, plus **Notify!**, an iOS app with Live Activities and Lock Screen widgets. Recommend one and document the setup; note that iOS opens notification links in Safari, not in the home-screen app.
 - iOS Shortcut ideas (e.g. "What's my printer doing?"): research only. Start from the webhook endpoints in §5.6 and the Cloudflare service-token requirement noted there.
 
 ---
@@ -494,6 +522,10 @@ How the slice step picks presets (ported from Bambuddy's `slicePresetPicker.ts`,
 ### Training photos (Dec 23, 2026)
 
 **Status (Dec 23, 2026):** built (§7.6). The capture service against a stand-in Bambuddy (REST and WebSocket, 36 checks): a before photo when the marker is set mid-print and an after photo, paired with it, when that print finishes, with the job's details; none without the marker, for a failed print, or for the marker while idle; the light turned on and back off, or left alone when already on; a camera failure reported with the light restored; photos served, filed, moved back and tagged; bad labels, tags and ids refused; a photo by hand; the counts the same after a restart; Bambuddy down when the service starts (as after a reboot) is reported once and reconnected by itself when it comes up. (Node's WebSocket reports a refused connection with `error` alone, never `close`, so the service retries on either.) The sorting screen in mock mode in a phone-size headless Chromium (44 checks): opened from About; swipes right and left (a short drag files nothing), the buttons, Discard, Undo with its tag kept, the hard-case chips and the counts that follow; Take a photo now; a refused sort comes back to sort and says why (`?scenario=capture-sort-fails`); the service not running (`?scenario=capture-down`) and not reaching Bambuddy (`?scenario=capture-disconnected`). End to end, the dev app (not mock) through its proxy to the real service on a seeded before/after pair (15 checks): both photos load, a swipe moves the files to `empty/` with the tag and sort time in the `.json`, Undo and Discard move them on, and the reason Bambuddy is out of reach shows. Waiting on the end G-code (§7.6) and DEPLOY.md §13.
+
+### Notifications (Dec 23, 2026)
+
+**Status (Dec 23, 2026):** built (§7.7). The encryption and signing checked against the `http_ece` library and by verifying the JWT (18 checks). The events against a stand-in Bambuddy with a fake clock (59 checks): signing up, its checks and per-phone choices; a test push; a gone phone forgotten; finished, with each kind of what's next; plate not clear, its pause not announced twice whichever arrives first; a pause after 10 s and not a short one; the door open 30 s once per opening, door faults and door stops; failed, stopped and a queued job that couldn't start; the cooldown short, long, estimated after a reheat, said again only when it changes or a day later; renewing a subscription. The real service as its own process against a stand-in Bambuddy and push service (17 checks): sign-up and a test through it, `print_complete` and a door left open over the WebSocket arrive decrypted, training photos still answer, the keys and phones kept over a restart, the access code never logged. The sheet in mock mode in a phone-size headless Chromium (28 checks, 4 runs in a row): turn on, the switches saved and rolled back, test, turn off; not installed, unsupported, denied, the service down, a test that fails, plate check off; About's Tools; Training photos unchanged. Not yet tried with a real iPhone and Apple's push service. Waiting on DEPLOY.md §14.
 
 ---
 
