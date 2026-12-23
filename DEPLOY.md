@@ -4,7 +4,8 @@ Bambuddy Go runs as one small container on the same machine as Bambuddy. nginx
 in that container serves the app and passes `/api/` through to Bambuddy at
 `127.0.0.1:8000`. Cloudflare Tunnel and Cloudflare Access sit in front, the same
 way they do for Bambuddy. A second small container, the capture service, takes
-the training photos of the plate (§13); nginx passes `/training/` to it.
+the training photos of the plate (§13) and records a clip of the end of each
+print (§14); nginx passes `/training/` and `/clips/` to it.
 
 ```
 iPhone ──► print.example.com ──► Cloudflare Access ──► Tunnel ──► nginx :8080 ──► Bambuddy :8000
@@ -25,12 +26,12 @@ For a private repo, the server needs read access: a GitHub deploy key, or
 
 ## 2. Start it
 
-First make the folder for the training photos (§13). The capture service runs
-as user 1000 and has to be able to write there; if Docker made the folder
-itself, it would belong to root.
+First make the folders for the training photos (§13) and print clips (§14).
+The capture service runs as user 1000 and has to be able to write there; if
+Docker made the folders itself, they would belong to root.
 
 ```sh
-mkdir -p training && sudo chown 1000:1000 training
+mkdir -p training clips && sudo chown 1000:1000 training clips
 docker compose up -d --build
 ```
 
@@ -305,6 +306,46 @@ If the photos come out blurred because the bed is still moving, add
 `BEFORE_DELAY_MS: 2000` (or `AFTER_DELAY_MS`) under the capture service's
 `environment:` in `docker-compose.yml`, then `docker compose up -d`.
 
+## 14. Print clips checklist
+
+The capture service records the camera while a printer prints and keeps the
+last 3 minutes. When the print finishes, fails or pauses, it saves them as a
+video. How it works: PLAN.md §7.7.
+
+1. **The folder.** If you set up before this was added, make the clips folder
+   (once), then rebuild, which also adds ffmpeg to the capture service:
+
+   ```sh
+   cd ~/bambuddy-go
+   mkdir -p clips && sudo chown 1000:1000 clips
+   docker compose up -d --build
+   docker logs bambuddy-go-capture   # "0 clip(s) in /clips", and no "Can't run ffmpeg"
+   ```
+
+2. **While printing.** Start a print. **ⓘ → Print clips** says _Recording P2S_.
+   The Printer tab's Live view now stays at 5 fps whatever you pick (it says
+   so on the video); that's the recorder sharing the stream.
+3. **Memory.** During the print, `docker stats bambuddy-go-capture` should
+   show roughly 250–300 MB once 3 minutes are buffered. If the VM can't spare
+   that, lower `CLIP_FPS` (e.g. 3) or `CLIP_SECONDS` in `docker-compose.yml`.
+4. **After it finishes.** Within a minute, **Queue → Done** shows a ▶ on the
+   job. It plays the last 3 minutes, ending with the bend and the push-off.
+   If the push is cut short at the end, raise `CLIP_AFTER_SECONDS` (e.g. 20).
+   `docker logs bambuddy-go-capture` says how long the clip took to encode.
+5. **A pause.** Pause a print for a moment and resume it: a _Paused_ clip
+   appears in **ⓘ → Print clips** straight away, and the job gets a second
+   clip when it ends.
+6. **Getting clips out.** **Download** under a clip saves the video. On the
+   server they're in `~/bambuddy-go/clips/`. The oldest are deleted after 30
+   days or past 20 GB (`CLIP_KEEP_DAYS`, `CLIP_MAX_GB`).
+7. **The light.** If the chamber light now stays on for whole prints, that's
+   Bambuddy's camera-light setting reacting to the recorder's stream; turn it
+   off in Bambuddy if you don't want that.
+
+To change a setting, edit it under the capture service's `environment:` in
+`docker-compose.yml`, then `docker compose up -d`. `CLIPS: "off"` turns clips
+off altogether.
+
 ## Updating Bambuddy Go
 
 1. Commit and push your changes. GitHub Actions checks every push: formatting,
@@ -397,4 +438,9 @@ support TypeScript 7 yet.
   shows each trigger. No "End G-code started" line means the end G-code
   didn't set the bed to 1 °C while printing (§13 step 2). A failed or
   cancelled print gets no after photo.
+- **No print clips:** **ⓘ → Print clips** says why. "Can't run ffmpeg": the
+  capture service wasn't rebuilt (`docker compose up -d --build`). "Can't use
+  /clips": the `clips` folder isn't writable by user 1000 (§2). "Can't get the
+  camera": Bambuddy's camera stream isn't answering; check the camera in
+  Bambuddy.
 - **Logs:** `docker logs -f bambuddy-go`, and `docker logs -f bambuddy-go-capture` for the capture service.

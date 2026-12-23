@@ -81,8 +81,8 @@ export function LiveFeed({
       />
       {sharedAt === fps && !failed && (
         <span className="pointer-events-none absolute right-2 bottom-2 left-2 z-10 rounded-md bg-black/60 px-2 py-1 text-xs text-white">
-          Someone else is watching this camera (maybe Bambuddy's own page), so the video keeps their
-          frame rate.
+          Someone else is watching this camera (the clip recorder during a print, or Bambuddy's own
+          page), so the video keeps their frame rate.
         </span>
       )}
       {failed && (

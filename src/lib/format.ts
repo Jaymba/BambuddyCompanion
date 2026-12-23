@@ -135,3 +135,16 @@ export function formatHourlyData(bytesPerSecond: number): string {
   }
   return `about ${Math.max(1, Math.round(perHour / 1e6 / 10) * 10)} MB an hour`
 }
+
+/** A clip's length: "0:45", "3:10". */
+export function formatClipLength(seconds: number): string {
+  const whole = Math.round(seconds)
+  return `${Math.floor(whole / 60)}:${String(whole % 60).padStart(2, '0')}`
+}
+
+/** A file size: "850 KB", "14 MB", "1.2 GB". */
+export function formatBytes(bytes: number): string {
+  if (bytes >= 1e9) return `${(bytes / 1e9).toFixed(bytes >= 1e10 ? 0 : 1)} GB`
+  if (bytes >= 1e6) return `${Math.round(bytes / 1e6)} MB`
+  return `${Math.max(1, Math.round(bytes / 1e3))} KB`
+}

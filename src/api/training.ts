@@ -1,10 +1,7 @@
-// The capture service's training photos (PLAN §7.6), under /training/ on the
-// same origin. It isn't Bambuddy, so its calls don't count towards the
-// connection indicator: when it's missing, only the sorting screen says so.
+// The capture service's training photos (PLAN §7.6), under /training/.
 import { IS_MOCK } from '../config'
-import { reportApi } from '../state/connection'
 import { mockImage } from './camera'
-import { ApiError, isAbortError, OfflineError, SessionExpiredError } from './errors'
+import { captureRequest } from './captureService'
 
 export const TRAINING_LABELS = ['unsorted', 'empty', 'occupied', 'discarded'] as const
 /** Also the folder a photo is filed in. */
@@ -55,52 +52,8 @@ export const HARD_CASES = [
 
 const BASE = '/training'
 
-export const CAPTURE_NOT_RUNNING =
-  "Can't reach the capture service. It runs next to Bambuddy Go on the Bambuddy server (DEPLOY.md, Training photos)."
-
-async function request<T>(method: 'GET' | 'POST', path: string, body?: unknown): Promise<T> {
-  if (import.meta.env.VITE_MOCK === '1') {
-    const { mockTrainingRequest } = await import('./mock/training')
-    return mockTrainingRequest<T>(method, path, body)
-  }
-  let res: Response
-  try {
-    res = await fetch(`${BASE}${path}`, {
-      method,
-      headers: {
-        Accept: 'application/json',
-        ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
-      },
-      body: body === undefined ? undefined : JSON.stringify(body),
-      credentials: 'same-origin',
-      redirect: 'manual',
-      cache: 'no-store',
-    })
-  } catch (err) {
-    if (isAbortError(err)) throw err
-    throw new OfflineError(CAPTURE_NOT_RUNNING)
-  }
-  // Cloudflare Access wants a sign-in, as for every other call.
-  if (res.type === 'opaqueredirect') {
-    reportApi('session-expired')
-    throw new SessionExpiredError()
-  }
-  // Anything but JSON is nginx's 502 page (the service isn't running) or the
-  // app shell (nothing passes /training/ on, e.g. the dev server without CAPTURE_URL).
-  if (!(res.headers.get('content-type') ?? '').includes('application/json')) {
-    throw new OfflineError(CAPTURE_NOT_RUNNING)
-  }
-  const data = (await res.json()) as unknown
-  if (!res.ok) {
-    const detail = (data as { detail?: unknown } | null)?.detail
-    throw new ApiError(
-      res.status,
-      typeof detail === 'string' ? detail : `The capture service returned HTTP ${res.status}.`,
-      data,
-    )
-  }
-  return data as T
-}
+const request = <T>(method: 'GET' | 'POST', path: string, body?: unknown) =>
+  captureRequest<T>(method, `${BASE}${path}`, body)
 
 export const getTrainingStatus = () => request<TrainingStatus>('GET', '/status')
 

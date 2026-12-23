@@ -40,12 +40,14 @@ export default defineConfig(({ mode }) => {
 
   // The dev server stands in for nginx: one origin, /api proxied to Bambuddy
   // on the LAN, including the WebSocket and the MJPEG camera stream, and
-  // /training to a capture service when CAPTURE_URL is set.
+  // /training and /clips to a capture service when CAPTURE_URL is set.
   const proxy: Record<string, ProxyOptions> | undefined =
     target && !isMock
       ? {
           '/api': { target, changeOrigin: true, ws: true },
-          ...(captureTarget ? { '/training': { target: captureTarget } } : {}),
+          ...(captureTarget
+            ? { '/training': { target: captureTarget }, '/clips': { target: captureTarget } }
+            : {}),
         }
       : undefined
 
@@ -96,7 +98,7 @@ export default defineConfig(({ mode }) => {
           // stream the MJPEG camera (see PLAN §8).
           globPatterns: ['**/*.{js,css,html,ico,png,svg,webmanifest}'],
           navigateFallback: '/index.html',
-          navigateFallbackDenylist: [/^\/api\//, /^\/signin/, /^\/training\//],
+          navigateFallbackDenylist: [/^\/api\//, /^\/signin/, /^\/training\//, /^\/clips\//],
           cleanupOutdatedCaches: true,
         },
       }),

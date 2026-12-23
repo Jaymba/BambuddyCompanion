@@ -18,12 +18,17 @@
 // occupied, discarded. The app reads and sorts them through /training/ (nginx
 // passes that path here).
 //
-// No dependencies: Node 22+ (global fetch and WebSocket).
+// It also records clips of the last few minutes of each print (clips.mjs,
+// PLAN §7.7), served under /clips/.
+//
+// No npm dependencies: Node 22+ (global fetch and WebSocket), and ffmpeg for
+// the clips.
 
 import { createReadStream } from 'node:fs'
-import { mkdir, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
+import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { join } from 'node:path'
+import { createClips } from './clips.mjs'
 
 // ---- Settings ----------------------------------------------------------------
 
@@ -42,6 +47,25 @@ const BEFORE_DELAY_MS = numberSetting('BEFORE_DELAY_MS', 0)
 const AFTER_DELAY_MS = numberSetting('AFTER_DELAY_MS', 0)
 /** An "after" photo only follows a "before" taken within this long. */
 const MAX_END_GCODE_MS = numberSetting('MAX_END_GCODE_MIN', 60) * 60_000
+
+// Clips (PLAN §7.7).
+const CLIPS = (env.CLIPS ?? 'on') !== 'off'
+const CLIPS_DIR = env.CLIPS_DIR ?? './clips'
+/** Recorded before the finish, failure or pause, and after it (the stream lags). */
+const CLIP_SECONDS = numberSetting('CLIP_SECONDS', 180)
+const CLIP_AFTER_SECONDS = numberSetting('CLIP_AFTER_SECONDS', 10)
+/**
+ * Frames per second. 5 is the app's default for Live, so the shared stream
+ * (one per printer, at the first viewer's rate) suits both. Memory while
+ * printing: about seconds × fps × 250 KB, so ~240 MB for the defaults.
+ */
+const CLIP_FPS = numberSetting('CLIP_FPS', 5)
+/** Videos are scaled down to this height; 0 keeps the camera's. */
+const CLIP_HEIGHT = numberSetting('CLIP_HEIGHT', 720)
+/** The oldest clips go first past either limit; 0 means no limit. */
+const CLIP_KEEP_DAYS = numberSetting('CLIP_KEEP_DAYS', 30)
+const CLIP_MAX_GB = numberSetting('CLIP_MAX_GB', 20)
+const FFMPEG = env.FFMPEG || 'ffmpeg'
 
 const FOLDERS = /** @type {const} */ (['unsorted', 'empty', 'occupied', 'discarded'])
 /** @typedef {(typeof FOLDERS)[number]} Label */
@@ -148,14 +172,20 @@ async function labelPhoto(photo, label, tags) {
 
 // ---- Bambuddy ------------------------------------------------------------------
 
-/** @param {string} path @param {RequestInit} [init] */
-async function bambuddy(path, init = {}) {
+/**
+ * @param {string} path @param {RequestInit} [init]
+ * @param {number} [timeoutMs] 0 for none (the camera stream).
+ */
+async function bambuddy(path, init = {}, timeoutMs = 20_000) {
   const headers = new Headers(init.headers)
   if (BAMBUDDY_API_KEY) headers.set('X-API-Key', BAMBUDDY_API_KEY)
+  const signals = [init.signal, timeoutMs > 0 ? AbortSignal.timeout(timeoutMs) : null].filter(
+    (signal) => signal != null,
+  )
   const res = await fetch(`${BAMBUDDY_URL}/api/v1${path}`, {
     ...init,
     headers,
-    signal: AbortSignal.timeout(20_000),
+    signal: signals.length > 1 ? AbortSignal.any(signals) : signals[0],
   })
   if (!res.ok) throw new Error(`Bambuddy answered ${res.status} to ${init.method ?? 'GET'} ${path}`)
   return res
@@ -222,6 +252,7 @@ async function refreshPrinters() {
     watched.name = name ?? watched.name
     watched.status = await bambuddyJson(`/printers/${id}/status`)
     printers.set(id, watched)
+    clips.onStatus(watched, null, watched.status) // Recording if it's printing.
   }
 }
 
@@ -244,6 +275,22 @@ async function currentJob(printerId) {
     return none
   }
 }
+
+const clips = createClips({
+  enabled: CLIPS && CLIP_FPS > 0,
+  dir: CLIPS_DIR,
+  seconds: CLIP_SECONDS,
+  afterSeconds: CLIP_AFTER_SECONDS,
+  fps: CLIP_FPS,
+  height: CLIP_HEIGHT,
+  keepDays: CLIP_KEEP_DAYS,
+  maxBytes: CLIP_MAX_GB * 1e9,
+  ffmpeg: FFMPEG,
+  openCamera: (printerId, signal) =>
+    bambuddy(`/printers/${printerId}/camera/stream?fps=${CLIP_FPS}`, { signal }, 0),
+  currentJob,
+  log,
+})
 
 /** @param {Record<string, any> | null} status */
 const bedTarget = (status) => status?.temperatures?.bed_target
@@ -386,6 +433,7 @@ async function onSocketMessage(message) {
   if (data.temperatures) next.temperatures = { ...prev?.temperatures, ...data.temperatures }
   printer.status = next
   onStatusChange(printer, prev, next)
+  clips.onStatus(printer, prev, next)
 }
 
 /** Bambuddy's live updates, reconnecting with backoff. */
@@ -441,7 +489,7 @@ function connect(attempt = 0) {
   })
 }
 
-// ---- HTTP API for the app (under /training/) -----------------------------------
+// ---- HTTP API for the app (under /training/ and /clips/) -----------------------
 
 /** @typedef {import('node:http').IncomingMessage} Req */
 /** @typedef {import('node:http').ServerResponse} Res */
@@ -577,7 +625,58 @@ async function route(req, res) {
     }
   }
 
+  if (method === 'GET' && path === '/clips/list') {
+    return sendJson(res, 200, { status: clips.status(), clips: clips.list() })
+  }
+  const clipFile = /^\/clips\/([^/]+)\.(mp4|jpg)$/.exec(path)
+  if ((method === 'GET' || method === 'HEAD') && clipFile) {
+    const clip = clips.find(clipFile[1])
+    if (!clip) throw new HttpError(404, 'No such clip.')
+    const ext = /** @type {'mp4' | 'jpg'} */ (clipFile[2])
+    return sendFile(req, res, clips.file(clip.id, ext), ext === 'mp4' ? 'video/mp4' : 'image/jpeg')
+  }
+
   throw new HttpError(404, 'Not found.')
+}
+
+/**
+ * A file that never changes, with byte ranges: Safari won't play a video
+ * without them.
+ * @param {Req} req @param {Res} res @param {string} path @param {string} type
+ */
+async function sendFile(req, res, path, type) {
+  const { size } = await stat(path)
+  const headers = {
+    'Content-Type': type,
+    'Accept-Ranges': 'bytes',
+    'Cache-Control': 'private, max-age=31536000, immutable',
+  }
+  const range = /^bytes=(\d*)-(\d*)$/.exec(req.headers.range ?? '')
+  let start = 0
+  let end = size - 1
+  if (range && (range[1] || range[2])) {
+    if (range[1]) {
+      start = Number(range[1])
+      if (range[2]) end = Math.min(Number(range[2]), size - 1)
+    } else {
+      start = Math.max(0, size - Number(range[2])) // The last n bytes.
+    }
+    if (start > end) {
+      res.writeHead(416, { ...headers, 'Content-Range': `bytes */${size}` })
+      return res.end()
+    }
+    res.writeHead(206, {
+      ...headers,
+      'Content-Range': `bytes ${start}-${end}/${size}`,
+      'Content-Length': end - start + 1,
+    })
+  } else {
+    res.writeHead(200, { ...headers, 'Content-Length': size })
+  }
+  if (req.method === 'HEAD') return res.end()
+  createReadStream(path, { start, end })
+    .on('error', () => res.destroy())
+    .pipe(res)
 }
 
 // ---- Start ---------------------------------------------------------------------
@@ -594,6 +693,7 @@ try {
   process.exit(1)
 }
 log(`${photos.size} photo(s) in ${DATA_DIR}`)
+await clips.init()
 
 createServer((req, res) => {
   route(req, res).catch((err) => {

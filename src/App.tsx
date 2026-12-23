@@ -13,6 +13,7 @@ import { QueueView } from './components/queue/QueueView'
 import { SessionExpired } from './components/SessionExpired'
 import { type Tab, TabBar } from './components/TabBar'
 import { TrainingSheet } from './components/training/TrainingSheet'
+import { ClipsSheet } from './components/clips/ClipsSheet'
 import { Toasts } from './components/ui/Toasts'
 import { useLiveUpdates } from './live/useLiveUpdates'
 import { useStoredState } from './lib/storage'
@@ -29,6 +30,7 @@ export default function App() {
   const [tab, setTab] = useState<Tab>('printer')
   const [aboutOpen, setAboutOpen] = useState(false)
   const [trainingOpen, setTrainingOpen] = useState(false)
+  const [clipsOpen, setClipsOpen] = useState(false)
   /**
    * A print being set up from the Library (Print…). It takes the Library tab's
    * place until it's queued or cancelled, and stays mounted on other tabs so a
@@ -121,8 +123,13 @@ export default function App() {
           setAboutOpen(false)
           setTrainingOpen(true)
         }}
+        onOpenClips={() => {
+          setAboutOpen(false)
+          setClipsOpen(true)
+        }}
       />
       <TrainingSheet open={trainingOpen} onClose={() => setTrainingOpen(false)} />
+      <ClipsSheet open={clipsOpen} onClose={() => setClipsOpen(false)} />
     </div>
   )
 }

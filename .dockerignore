@@ -6,4 +6,5 @@ dev-dist
 .env.local
 .env.*.local
 training
+clips
 *.log

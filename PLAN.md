@@ -48,7 +48,8 @@ Bambuddy VM : nginx container (host networking, listens on 127.0.0.1:8080)
    ├── /signin      → 302 to /  (forces a real trip through Cloudflare Access, see §8)
    ├── /api/        → reverse proxy to Bambuddy at 127.0.0.1:8000/api/
    │                   (includes the /api/v1/ws WebSocket and MJPEG camera stream)
-   └── /training/   → capture service at 127.0.0.1:8081 (training photos, §7.6)
+   ├── /training/   → capture service at 127.0.0.1:8081 (training photos, §7.6)
+   └── /clips/      → the same capture service (print clips, §7.7)
 ```
 
 From the browser's point of view everything is **one origin**, so:
@@ -95,7 +96,7 @@ From the browser's point of view everything is **one origin**, so:
 - **openapi-typescript** for API types (§3.5).
 - **TypeScript 5.9**, not 7: typescript-eslint supports TypeScript below 6.1 and openapi-typescript expects 5.x. (Vite's own starter has moved to TypeScript 7 with oxlint; revisit when typescript-eslint catches up.)
 - Lint with ESLint + Prettier; type-check in CI (GitHub Actions: lint, type-check, build).
-- No backend of our own beyond nginx. One exception, agreed Dec 23, 2026: the **capture service** for training photos (§7.6). The photos have to be taken mid-print, usually with the phone locked, and an iOS home-screen app can't run in the background.
+- No backend of our own beyond nginx. One exception, agreed Dec 23, 2026: the **capture service** for training photos (§7.6) and print clips (§7.7). Both have to be recorded mid-print, usually with the phone locked, and an iOS home-screen app can't run in the background.
 
 ---
 
@@ -135,6 +136,8 @@ All paths are under the API prefix **`/api/v1`**. Auth is off today; see §9 for
 | Camera status | `GET /printers/{id}/camera/status` | Use to verify the stream stopped (Phase 1). |
 | Snapshot | `GET /printers/{id}/camera/snapshot` | Single full-quality JPEG, **~235 KB, ~2.5 s to capture** on my P2S (it opens its own RTSP connection; while a live viewer is attached it returns the live frame instead). Bambuddy's camera wall polls it every 8 s. Holds no stream open, so nothing to stop. If Bambuddy's *camera light* setting is on, each capture holds the chamber light on, with a 15 s grace so polling doesn't make it flash. |
 | Plate empty check | `GET /printers/{id}/camera/check-plate?plate_type=…&include_debug_image=true` | Vision check vs. a calibrated empty-plate reference (up to 5 references, per plate type). Needs chamber light on and calibration done in Bambuddy ("Manage plate detection calibration" → "Calibrate Empty Plate"). Treat as advisory. **Uncalibrated, it still answers `is_empty: true` with `confidence: 0` and `needs_calibration: true`**, so check that flag first. ~2.4 s. Mine is not calibrated yet (checked Dec 20, 2026). |
+
+**The clip recorder is a viewer too** (§7.7): it holds the stream, at 5 fps, whenever a printer is printing. So during a print the app's Live view gets 5 fps whatever is picked, and says so on the video; Snapshot is unaffected. Its default matches the app's default, so normally nothing changes.
 
 The service worker must **not** see camera requests at all (Safari can't stream through a service worker; Bambuddy's own SW skips them for the same reason). See §8.
 
@@ -368,6 +371,25 @@ Added Dec 23, 2026: photos of the build plate around each push-off, sorted into 
 - **Take a photo now** takes one of the plate as it is, for a hard case set up by hand; it joins the ones to sort.
 - Results and problems show in the sheet, not as toasts, which would be hidden behind the open sheet. When the service isn't running, only this screen says so; it doesn't count against the connection to Bambuddy.
 
+### 7.7 Print clips
+
+Added Dec 23, 2026: a video of the last 3 minutes of every print, to see how the bend and the push-off went, or what happened before a failure or pause.
+
+**Recording** (`capture/clips.mjs`, in the capture service, §7.6):
+- While a printer is `RUNNING`, the service holds Bambuddy's camera stream (`/camera/stream?fps=5`, §5.2) and keeps the frames of the last 3 min 15 s in memory, at most 5 a second (about 240 MB at 250 KB a frame). Nothing is written to disk while printing.
+- When the print goes from `RUNNING` to **`FINISH`**, **`FAILED`** or **`PAUSE`**, it records 10 s more (the stream lags a second or two behind the printer), then saves the 3 minutes before and the 10 s after as a clip. The push-off runs inside the job, so a finished print's clip ends with the bend and the push. After a pause it stops until the print resumes; a print that pauses and then fails has two clips.
+- Saving encodes the frames with ffmpeg into an **H.264 MP4** (720p, `yuv420p`, `+faststart`, CRF 26, at a niced priority), at a steady 5 fps: each tick shows the newest frame by then, so a stall in the stream shows as a still rather than a jump. Encoding only when saving leaves the CPU alone while printing (a 3-minute 1080p clip took 3.6 s to encode on a 12-thread PC; expect several times that on the VM). About 5–15 MB a clip.
+- The frames are read out of the multipart stream by walking the JPEG markers, whatever the boundary and part headers. A dropped stream reconnects with backoff, and the clips screen says the camera is down.
+- Each clip is `<id>.mp4`, `<id>.jpg` (the frame when the printer reported it) and `<id>.json`: why, the printer, the job (`subtask_name`) and its queue item (from `GET /queue/?status=printing`, as the training photos do), when, length and size. The oldest are deleted past **30 days or 20 GB**. Settings: `CLIP_SECONDS`, `CLIP_AFTER_SECONDS`, `CLIP_FPS`, `CLIP_HEIGHT`, `CLIP_KEEP_DAYS`, `CLIP_MAX_GB`, `CLIPS=off`.
+- If the folder isn't writable, clips are off; if ffmpeg is missing, clips are off but saved ones can still be watched. Either way the training photos carry on.
+- API under `/clips/` (GET only, nginx enforces it): `list` (the clips, newest first, and what's being recorded), `{id}.mp4` (with byte ranges, which Safari needs to play a video), `{id}.jpg`.
+
+**In the app** (`src/components/clips/ClipsSheet.tsx`):
+- **Queue → Done:** a job with a clip has a ▶ button. It opens that job's clips in a sheet, in the order they happened (a pause, then how it ended), and plays a lone clip at once (muted; clips have no sound).
+- **About (ⓘ) → Tools → Print clips:** every clip, newest first, including prints not started from the queue; tap one to play it in place. Above them, whether each printer is being recorded, or why not; below, how many there are, the space they take and the limits.
+- Each clip shows Finished / Failed / Paused, when, its length, and **Download** (named after the job, date and outcome).
+- When the capture service isn't running, the Done list simply has no ▶ buttons; only the clips screen says so.
+
 ## 8. PWA & mobile details
 
 - Manifest: name "Bambuddy Go", short name "Print", `display: standalone`, `start_url: "/"`, `scope: "/"`, unique `id`, dark theme/background colors, maskable icons + `apple-touch-icon`. **No `orientation`** (a portrait lock would block the landscape camera view). Generate an original simple icon (not Bambu's or Bambuddy's logo).
@@ -393,7 +415,7 @@ Added Dec 23, 2026: photos of the build plate around each push-off, sorted into 
 - The app has no secrets in it. Protection comes from Cloudflare Access in front of the whole hostname.
 - On the LAN, Bambuddy itself is open: it listens on the VM's port 8000 with its login off, so anyone on my network has full control. Cloudflare Access only protects the internet path. Acceptable at home; noted so it's a conscious choice.
 - With Bambuddy's login off, `GET /printers/` includes each printer's LAN **`access_code`**. It reaches the phone (behind Access) because the app needs that list. The app must never display, log or persist it, and mock fixtures must not contain a real one.
-- The capture service (§7.6) has no login of its own. It listens on `127.0.0.1` only, so it's reached through nginx, behind Access, like the rest. Of `GET /printers/` it keeps each printer's id and name only, never the `access_code`. It serves and moves photos only by id (letters, digits, `-`, `_`), and accepts only the four labels and short lowercase tags.
+- The capture service (§7.6) has no login of its own. It listens on `127.0.0.1` only, so it's reached through nginx, behind Access, like the rest. Of `GET /printers/` it keeps each printer's id and name only, never the `access_code`. It serves and moves photos only by id (letters, digits, `-`, `_`), and accepts only the four labels and short lowercase tags. Clips are read-only: nginx lets only GET through to `/clips/`, and the service serves them by id the same way.
 - `GET /settings/` returns all of Bambuddy's settings. The app reads `require_plate_clear` and `gcode_snippets` from it for the FarmLoop warnings and keeps nothing else.
 - If I turn on Bambuddy's own login later, the app will need:
   - An API key sent as `X-API-Key` (or `Authorization: Bearer bb_…`), injected by **nginx** from an env var, not stored in the frontend. The key needs `printers:clear_plate` for FarmLoop, since turning on `clears_plate` requires it.
@@ -495,12 +517,17 @@ How the slice step picks presets (ported from Bambuddy's `slicePresetPicker.ts`,
 
 **Status (Dec 23, 2026):** built (§7.6). The capture service against a stand-in Bambuddy (REST and WebSocket, 36 checks): a before photo when the marker is set mid-print and an after photo, paired with it, when that print finishes, with the job's details; none without the marker, for a failed print, or for the marker while idle; the light turned on and back off, or left alone when already on; a camera failure reported with the light restored; photos served, filed, moved back and tagged; bad labels, tags and ids refused; a photo by hand; the counts the same after a restart; Bambuddy down when the service starts (as after a reboot) is reported once and reconnected by itself when it comes up. (Node's WebSocket reports a refused connection with `error` alone, never `close`, so the service retries on either.) The sorting screen in mock mode in a phone-size headless Chromium (44 checks): opened from About; swipes right and left (a short drag files nothing), the buttons, Discard, Undo with its tag kept, the hard-case chips and the counts that follow; Take a photo now; a refused sort comes back to sort and says why (`?scenario=capture-sort-fails`); the service not running (`?scenario=capture-down`) and not reaching Bambuddy (`?scenario=capture-disconnected`). End to end, the dev app (not mock) through its proxy to the real service on a seeded before/after pair (15 checks): both photos load, a swipe moves the files to `empty/` with the tag and sort time in the `.json`, Undo and Discard move them on, and the reason Bambuddy is out of reach shows. Waiting on the end G-code (§7.6) and DEPLOY.md §13.
 
+### Print clips (Dec 23, 2026)
+
+**Status (Dec 23, 2026):** built (§7.7). The capture service against a stand-in Bambuddy serving a real MJPEG stream, with real ffmpeg (42 checks): frames read out whole from a stream cut into random chunks, including one with FF D9 inside a header and a part that isn't a picture; one camera stream held only while printing, at 5 fps; a finished print's clip holds the 4 s before and 2 s after (shortened for the test), as H.264 `yuv420p` limited range at the set height, a steady 5 fps, `moov` first, with a poster from the camera; the stream let go after saving; byte ranges (Safari's `0-1` probe, open-ended, last n bytes, past the end refused), HEAD, unknown ids and paths refused, nothing to POST; pause then resume then fail gives two clips of the same job, recording stops while paused, and a dropped stream reconnects; memory holds only the frames a clip can need; restarting mid-print records straight away and reads the clips back; past the size limit the oldest go first, files and all; without ffmpeg or with `CLIPS=off`, clips are off and say why, saved clips still listed. The screens in mock mode in a phone-size headless Chromium (23 checks): ▶ only on Done jobs with clips; a job's clips in order; all clips with the recording state, totals and limits; one playing at a time; nothing printing (`?scenario=idle`), recording off (`?scenario=clips-off`), the service down (`?scenario=capture-down`: no ▶, no complaint in Done). End to end, the dev app (not mock) through its proxy to the real service and a stand-in Bambuddy, in Edge, which plays H.264 like Safari (8 checks): a 10 s print recorded, its clip saved 2 s after the finish, the ▶ on its Done card, the video playing at once at its full length, served in byte ranges, with a named download. A 3-minute 1080p clip of realistic frames took 3.6 s to encode on a 12-thread PC (about 15 MB at 720p). Waiting on DEPLOY.md §14.
+
 ---
 
 ## 11. Open items to confirm with me
 
 - The FarmLoop posts' inner edges, for `FARMLOOP_CLEARANCE.minX`/`maxX` in `src/config.ts` (the plate-clip edges, X 5–251 mm, until measured).
 - The bed height for training photos, and the end G-code lines around the push-off that hold it there and set the marker (§7.6).
+- Print clips (§7.7): whether the VM has the ~240 MB of memory to spare while printing, how long a clip takes to encode there, and whether Bambuddy's camera-light setting keeps the chamber light on while the recorder holds the stream.
 - Final hostname (placeholder: `print.jaystoltzfus.com`).
 - Repo name, and whether it's public or private (decides whether the VM pulls an image from GHCR, which needs a token for a private repo, or builds from git).
 - How `cloudflared` runs on the VM: on the host, in a host-network container, or in a bridge-network container (decides the Tunnel target, §3.4).

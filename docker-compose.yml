@@ -29,6 +29,15 @@ services:
       DATA_DIR: /data
       # The bed target the FarmLoop end G-code sets when it starts.
       BED_MARKER: 1
+      # Print clips (DEPLOY.md §14): the last CLIP_SECONDS before a print
+      # finishes, fails or pauses. While printing, the frames are kept in
+      # memory: about CLIP_SECONDS × CLIP_FPS × 250 KB (~240 MB).
+      CLIPS_DIR: /clips
+      CLIP_SECONDS: 180
+      CLIP_FPS: 5
+      CLIP_KEEP_DAYS: 30
+      CLIP_MAX_GB: 20
     volumes:
       - ./training:/data
+      - ./clips:/clips
     restart: unless-stopped

@@ -4,6 +4,7 @@ import { PREVIOUS_FAILED_MESSAGE } from '../lib/queue'
 import { useConnection } from '../state/connection'
 import { getPrintSize } from './printSize'
 import { getTrainingPhotos, getTrainingStatus, type TrainingLabel } from './training'
+import { getClips } from './clips'
 import {
   getActiveQueue,
   getAmsLabels,
@@ -69,6 +70,8 @@ export const queryKeys = {
   trainingAll: ['training'] as const,
   trainingStatus: ['training', 'status'] as const,
   trainingPhotos: (folder: TrainingLabel) => ['training', 'photos', folder] as const,
+  /** The capture service's print clips (PLAN §7.7). */
+  clips: ['clips'] as const,
 }
 
 export function useVersion() {
@@ -322,6 +325,19 @@ export function useTrainingPhotos(folder: TrainingLabel) {
   return useQuery({
     queryKey: queryKeys.trainingPhotos(folder),
     queryFn: () => getTrainingPhotos(folder),
+    retry: false,
+  })
+}
+
+/**
+ * Saved clips and what's being recorded. A clip turns up about half a minute
+ * after a print ends, so this polls; faster while the clips screen is open.
+ */
+export function useClips(refetchInterval = 30_000) {
+  return useQuery({
+    queryKey: queryKeys.clips,
+    queryFn: getClips,
+    refetchInterval,
     retry: false,
   })
 }

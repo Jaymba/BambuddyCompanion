@@ -1,5 +1,5 @@
 # Bambuddy Go: serves the app and proxies /api/ to Bambuddy on the same host,
-# and /training/ to the capture service. ${LISTEN}, ${BAMBUDDY_UPSTREAM} and
+# and /training/ and /clips/ to the capture service. ${LISTEN}, ${BAMBUDDY_UPSTREAM} and
 # ${CAPTURE_UPSTREAM} come from the container environment (see
 # docker-compose.yml). Everything else here is plain nginx.
 
@@ -122,5 +122,19 @@ server {
         client_max_body_size 64k;
         # "Take a photo now" waits for the light and the camera.
         proxy_read_timeout 60s;
+    }
+
+    # Print clips (PLAN §7.7): read-only. Videos come in byte ranges, passed
+    # straight through.
+    location /clips/ {
+        limit_except GET {
+            deny all;
+        }
+        proxy_pass ${CAPTURE_UPSTREAM};
+        proxy_http_version 1.1;
+        proxy_set_header Connection "";
+        proxy_set_header Host $host;
+        proxy_buffering off;
+        proxy_read_timeout 300s;
     }
 }

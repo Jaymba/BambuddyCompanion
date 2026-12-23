@@ -7,6 +7,9 @@ dev-dist/
 # Training photos from the capture service (docker-compose mounts ./training)
 /training/
 /capture/training/
+# Print clips from the capture service (docker-compose mounts ./clips)
+/clips/
+/capture/clips/
 
 # Local settings (holds the LAN address of Bambuddy)
 .env.local
