@@ -247,9 +247,16 @@ These send real commands to the printer. Try them with a short test print.
    docker compose up -d --build
    ```
 
-3. On the phone, just open the app. It picks up the new version by itself;
-   occasionally it takes one extra launch, because the new version downloads in
-   the background.
+3. On the phone, just open the app, or switch back to it. It looks for a new
+   version each time it comes on screen and, within a few seconds, reloads
+   into it and says _Bambuddy Go updated_. If you're in the middle of something
+   (a sheet open, an upload, a print being set up, the camera full screen), it
+   waits until you leave the app. **About → Check for updates** does it on
+   demand. About's _Built_ line shows which version you're running.
+
+   Versions built before Dec 22, 2026 can't do this. Updating from one of those
+   takes two relaunches: swipe the app away, open it, wait a few seconds, then
+   swipe it away and open it again.
 
 ### Going back to an earlier version
 

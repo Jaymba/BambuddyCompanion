@@ -6,6 +6,7 @@ import { SessionExpiredError } from '../../api/errors'
 import { queryKeys } from '../../api/queries'
 import type { LibraryFile } from '../../api/types'
 import { showToast } from '../../state/toasts'
+import { useHoldUpdates } from '../../state/updates'
 import { buttonStyles } from '../ui/buttons'
 import { ConfirmSheet } from '../ui/ConfirmSheet'
 
@@ -26,6 +27,7 @@ export function UploadButton({
 }) {
   const queryClient = useQueryClient()
   const [upload, setUpload] = useState<{ name: string; progress: number } | null>(null)
+  useHoldUpdates(upload !== null)
   const [bigFile, setBigFile] = useState<File | null>(null)
   const inputRef = useRef<HTMLInputElement>(null)
 

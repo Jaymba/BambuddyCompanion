@@ -2,6 +2,8 @@ import { usePrinters, useVersion } from '../api/queries'
 import { SCHEMA_BAMBUDDY_VERSION } from '../api/schema-version'
 import { IS_MOCK } from '../config'
 import { printerName } from '../lib/format'
+import { applyUpdate, checkForUpdate, useUpdateStatus } from '../state/updates'
+import { buttonStyles } from './ui/buttons'
 import { Sheet } from './ui/Sheet'
 
 /**
@@ -62,7 +64,37 @@ function AboutContent() {
           {IS_MOCK && <span className="text-warn"> · mock mode</span>}
         </p>
         <p className="text-sm text-muted">Built {new Date(__BUILD_TIME__).toLocaleString()}</p>
+        <AppUpdate />
       </section>
+    </div>
+  )
+}
+
+/** A new version waiting (the sheet being open holds back the automatic switch), or a check. */
+function AppUpdate() {
+  const status = useUpdateStatus()
+  if (status === 'off') return null
+  if (status === 'ready') {
+    return (
+      <div className="space-y-2 pt-2">
+        <p className="text-sm">A new version is ready.</p>
+        <button type="button" onClick={applyUpdate} className={`${buttonStyles.primary} w-full`}>
+          Update now
+        </button>
+      </div>
+    )
+  }
+  return (
+    <div className="space-y-2 pt-2">
+      {status === 'latest' && <p className="text-sm text-muted">This is the newest version.</p>}
+      <button
+        type="button"
+        disabled={status === 'checking'}
+        onClick={() => void checkForUpdate(true)}
+        className={`${buttonStyles.secondary} w-full`}
+      >
+        {status === 'checking' ? 'Checking…' : 'Check for updates'}
+      </button>
     </div>
   )
 }

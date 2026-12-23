@@ -17,6 +17,7 @@ import { useLiveUpdates } from './live/useLiveUpdates'
 import { useStoredState } from './lib/storage'
 import type { LibraryFile } from './api/types'
 import { useConnection } from './state/connection'
+import { useHoldUpdates } from './state/updates'
 
 const isPrinterId = (value: unknown) => value === null || typeof value === 'number'
 
@@ -32,6 +33,8 @@ export default function App() {
    * half-finished print survives a look at the camera. The key restarts the steps.
    */
   const [printSeed, setPrintSeed] = useState<{ file: LibraryFile; key: number } | null>(null)
+  // An update's reload would lose it.
+  useHoldUpdates(printSeed !== null)
   /** The job just queued, highlighted in the queue for a moment. */
   const [highlightId, setHighlightId] = useState<number | null>(null)
 

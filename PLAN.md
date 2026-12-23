@@ -335,6 +335,10 @@ Added Dec 21, 2026, in place of the New tab. No load or unload controls; drying 
 - Manifest: name "Bambuddy Go", short name "Print", `display: standalone`, `start_url: "/"`, `scope: "/"`, unique `id`, dark theme/background colors, maskable icons + `apple-touch-icon`. **No `orientation`** (a portrait lock would block the landscape camera view). Generate an original simple icon (not Bambu's or Bambuddy's logo).
 - iOS: status-bar style, safe-area insets (`env(safe-area-inset-*)`), no 300ms tap delay issues, inputs at ≥16px to avoid zoom. (`apple-mobile-web-app-capable` is legacy; the manifest is what iOS uses now, but the meta tag is harmless.)
 - **Service worker:** precache the app shell only. **Register no runtime routes for `/api/`**: requests that match no route never go through the service worker, which keeps camera streaming working in Safari and ensures printer data is never served from cache. (A Workbox `NetworkOnly` route would still pass requests through the service worker.) Add `/signin` and `/api/` to `navigateFallbackDenylist`.
+- **Updates:** iOS checks for a new service worker only when a home-screen app is launched from cold, never when it comes back from the background, and that launch is already running the old version from the precache. So the service worker is built in prompt mode (a new version waits) and the app registers it itself (`src/state/updates.ts`).
+  - It checks at launch, on every return to the screen (at most every 15 s) and hourly while open.
+  - It switches with a reload when nothing would be lost: within 20 s of coming on screen, where the reload reads as part of opening the app, or once in the background. It never switches with a sheet open, an action or upload under way, a print being set up, or the camera full screen.
+  - After the reload it says *Bambuddy Go updated*. About shows a waiting version (**Update now**) and has **Check for updates**.
 - Offline: show a clear "Can't reach Bambuddy" state rather than stale data; keep last-known status visibly marked as stale with a timestamp.
 - Handle `visibilitychange` / `pagehide`: on hide, tear down the camera `<img>` and beacon `/camera/stop` (§5.2), and pause WebSocket reconnect attempts; on show, reconnect and refetch.
 - Touch targets ≥44px, one-handed reach for primary actions, haptics-free (not available in iOS PWAs).
@@ -435,6 +439,12 @@ How the slice step picks presets (ported from Bambuddy's `slicePresetPicker.ts`,
 ### Drying, print speed, MakerWorld import (Dec 22, 2026)
 
 **Status (Dec 22, 2026):** built (§5.1, §7.1, §7.4, §7.5). In mock mode (54 checks): the speed presets (and none when not printing); the drying sheet's suggestion and reasons, materials, steppers and limits, start, the running cycle and Stop, a blocked AMS (`?scenario=dry-blocked`) and the unload-first choice (`?scenario=dry-pullout`); MakerWorld links that aren't, a missing model, Paste with the link inside shared text, the profiles, importing into Bambuddy's MakerWorld folder and into an open folder, Open for an imported profile, on into Slice and print…, and Bambuddy not signed in (`?scenario=makerworld-signed-out`). Earlier walkthroughs unchanged (105 checks). Against my Bambuddy, read-only (nothing started or looked up): P2S firmware 01.03 dries from the app; the plan for AMS A is 45 °C for 12 h, held by the PLA in A1 and A3, with the PETG in A2 and the TPU for AMS in A4 wanting 65 °C and the TPU not fully dryable; Bambuddy is signed in to Bambu Cloud; speed is hidden while the printer isn't printing. Waiting on DEPLOY.md §7, §11 and §12.
+
+---
+
+### Updates without relaunching (Dec 22, 2026)
+
+**Status (Dec 22, 2026):** built (§8). On real production builds (mock data), with five builds served in turn on one port (16 checks): coming back to the app loads a new version by itself and says *Bambuddy Go updated*; an open sheet holds it back; mid-use it waits for the background; About's Check for updates says when there's nothing new, finds a new version and Update now loads it; a sheet open on return lets it through once closed; opening from cold starts on the cached version and switches within seconds. Waiting on the phone: this one deploy still needs two relaunches, because the installed version can't do this yet.
 
 ---
 

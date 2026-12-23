@@ -52,8 +52,12 @@ export default defineConfig(({ mode }) => {
       tailwindcss(),
       signinRedirect(),
       VitePWA({
-        registerType: 'autoUpdate',
-        injectRegister: 'auto',
+        // A new version waits until the app tells it to take over, and the app
+        // registers the service worker itself: iOS never checks for updates
+        // when a home-screen app comes back from the background, so
+        // src/state/updates.ts does, and reloads at a safe moment.
+        registerType: 'prompt',
+        injectRegister: false,
         includeAssets: ['favicon.ico', 'icon.svg', 'apple-touch-icon-180x180.png'],
         manifest: {
           id: '/',

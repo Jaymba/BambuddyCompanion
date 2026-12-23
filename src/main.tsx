@@ -5,6 +5,7 @@ import { ApiError, SessionExpiredError } from './api/errors'
 import { setupApi } from './api/setup'
 import App from './App'
 import './index.css'
+import { startUpdates } from './state/updates'
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -20,6 +21,8 @@ const queryClient = new QueryClient({
     },
   },
 })
+
+startUpdates(queryClient)
 
 void setupApi().then(() => {
   createRoot(document.getElementById('root')!).render(

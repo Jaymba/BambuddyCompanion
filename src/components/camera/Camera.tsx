@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { CAMERA_FPS_OPTIONS, type CameraFps } from '../../config'
 import { formatHourlyData } from '../../lib/format'
 import { usePageVisible } from '../../lib/usePageVisible'
+import { useHoldUpdates } from '../../state/updates'
 import { Segmented } from '../Segmented'
 import { cameraBytesPerSecond, type CameraMode, useCameraPrefs } from './cameraPrefs'
 import { LiveFeed } from './LiveFeed'
@@ -32,6 +33,7 @@ export function Camera({
 }) {
   const [prefs, setPrefs] = useCameraPrefs()
   const [expanded, setExpanded] = useState(false)
+  useHoldUpdates(expanded)
   const visible = usePageVisible()
   const freshStreamRef = useRef(false)
   const active = visible && !unavailableReason
