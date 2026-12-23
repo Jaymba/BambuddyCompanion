@@ -120,23 +120,19 @@ export function QueueItemMenu({
                 hint={
                   farmLoop
                     ? 'Bambuddy waits for "Plate is clear" after it'
-                    : 'Pushes the part off and starts the next job by itself'
+                    : 'Pushes the part off and starts the next job by itself, if the parts clear the push-off'
                 }
                 onClick={() =>
                   run(() =>
-                    queue.update.mutate({
-                      ids,
-                      // FarmLoop is both flags; turning it on also keeps the
-                      // previous-success safeguard on (PLAN §6).
-                      changes: farmLoop
-                        ? { gcode_injection: false, clears_plate: false }
-                        : {
-                            gcode_injection: true,
-                            clears_plate: true,
-                            require_previous_success: true,
-                          },
-                      message: farmLoop ? 'FarmLoop off' : 'FarmLoop on',
-                    }),
+                    farmLoop
+                      ? queue.update.mutate({
+                          ids,
+                          // FarmLoop is both flags (PLAN §6).
+                          changes: { gcode_injection: false, clears_plate: false },
+                          message: 'FarmLoop off',
+                        })
+                      : // Checks the parts clear the push-off first.
+                        queue.farmLoopOn.mutate({ items, name }),
                   )
                 }
               />

@@ -13,8 +13,8 @@ import type {
 // 1.4.0. Only the fields the UI reads are filled in, hence the casts.
 //
 // Add `?scenario=` idle, plate, failed, offline, farmloop-off, slice-fail,
-// plate-uncalibrated, drying, dry-blocked, dry-pullout or makerworld-signed-out
-// to the URL to see other states.
+// plate-uncalibrated, drying, dry-blocked, dry-pullout, makerworld-signed-out or
+// size-unreadable to the URL to see other states.
 
 export const mockVersion: BambuddyVersion = { version: '1.4.0-mock', repo: 'maziggy/bambuddy' }
 
@@ -133,8 +133,25 @@ export const mockQueue = (
     [30, 'pending', 4, 'Cable clips', 71, true, { batch_id: 7, waiting_reason: 'Busy: P2S' }],
     [31, 'pending', 5, 'Cable clips', 71, true, { batch_id: 7, waiting_reason: 'Busy: P2S' }],
     [32, 'pending', 6, 'Cable clips', 71, true, { batch_id: 7, waiting_reason: 'Busy: P2S' }],
-    [33, 'pending', 7, 'Phone stand', 95, false, { manual_start: true }],
-    [34, 'pending', 8, 'Hinge test', 22, false, { waiting_reason: 'Busy: P2S' }],
+    // These two fail the FarmLoop checks (mock/printSize.ts), so turning it on is refused.
+    [
+      33,
+      'pending',
+      7,
+      'Phone stand',
+      95,
+      false,
+      { manual_start: true, library_file_id: 40, plate_id: 1 },
+    ],
+    [
+      34,
+      'pending',
+      8,
+      'Hinge test',
+      22,
+      false,
+      { waiting_reason: 'Busy: P2S', library_file_id: 41 },
+    ],
     [21, 'completed', 2, 'Cable clips', 71, true, { batch_id: 7, completed_at: minutesAgo(90) }],
     [20, 'completed', 1, 'Cable clips', 71, true, { batch_id: 7, completed_at: minutesAgo(170) }],
     [

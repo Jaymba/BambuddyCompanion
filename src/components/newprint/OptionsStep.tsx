@@ -1,7 +1,9 @@
 import { useState } from 'react'
 import type { Printer } from '../../api/types'
 import type { FarmLoopWarning } from '../../lib/farmLoop'
+import type { Clearance } from '../../lib/farmLoopClearance'
 import { printerName } from '../../lib/format'
+import { FarmLoopClearanceNote } from '../FarmLoopClearanceNote'
 import { Segmented } from '../Segmented'
 import { Toggle } from '../ui/Toggle'
 import type { Draft, StartWhen, TriState } from './draft'
@@ -25,11 +27,16 @@ export function OptionsStep({
   draft,
   printers,
   warnings,
+  clearance,
+  onRetryClearance,
   onChange,
 }: {
   draft: Draft
   printers: Printer[]
   warnings: FarmLoopWarning[]
+  /** Whether the parts clear the push-off; shown while FarmLoop is on. */
+  clearance: Clearance
+  onRetryClearance: () => void
   onChange: (changes: Partial<Draft>) => void
 }) {
   const [advanced, setAdvanced] = useState(false)
@@ -90,6 +97,11 @@ export function OptionsStep({
           checked={draft.farmLoop}
           onChange={(farmLoop) => onChange({ farmLoop, requirePreviousSuccess: farmLoop })}
         />
+        {draft.farmLoop && (
+          <div className="pb-2">
+            <FarmLoopClearanceNote clearance={clearance} onRetry={onRetryClearance} />
+          </div>
+        )}
         {warnings.length > 0 && (
           <ul className="space-y-2 pb-2">
             {warnings.map((warning) => (

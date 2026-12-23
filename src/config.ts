@@ -44,5 +44,25 @@ export const PRINT_LIMITS = {
   sideClearanceMm: 5,
 } as const
 
+/**
+ * Where the FarmLoop push-off can clear the plate (PLAN §6). Before a job is
+ * queued with FarmLoop on, its parts are checked against these; if any check
+ * fails, the job is queued with FarmLoop off (it prints normally and waits for
+ * "Plate is clear"). Bed coordinates in mm: X from the left edge, Y from the
+ * front.
+ */
+export const FARMLOOP_CLEARANCE = {
+  /** Every part's back edge must be in front of this, so the toolhead can land behind the parts. */
+  maxBackY: 210,
+  /** The tallest print the push-off can clear. */
+  maxHeightMm: 190,
+  /**
+   * Inner edges of the FarmLoop posts: parts must stay between them. These are
+   * the plate-clip edges (X 5–251) until the posts are measured.
+   */
+  minX: 5,
+  maxX: 251,
+} as const
+
 /** How long Stop has to be held down before it fires. */
 export const HOLD_TO_CONFIRM_MS = 1_200

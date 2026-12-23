@@ -1,7 +1,9 @@
 import { libraryThumbnailUrl, plateThumbnailUrl } from '../../api/media'
 import type { PlateInfo, Printer } from '../../api/types'
 import type { FarmLoopWarning } from '../../lib/farmLoop'
+import type { Clearance } from '../../lib/farmLoopClearance'
 import { formatSeconds, libraryFileName, printerName } from '../../lib/format'
+import { FarmLoopClearanceNote } from '../FarmLoopClearanceNote'
 import { Badge } from '../queue/QueueCard'
 import { PlateCheck } from '../printer/PlateCheck'
 import { PrintSizeCheck } from '../PrintSizeCheck'
@@ -23,6 +25,8 @@ export function ReviewStep({
   printer,
   plan,
   warnings,
+  clearance,
+  onRetryClearance,
   bedWidth,
 }: {
   draft: Draft
@@ -31,12 +35,16 @@ export function ReviewStep({
   printer: Printer | undefined
   plan: ReturnType<typeof useFilamentPlan>
   warnings: FarmLoopWarning[]
+  /** Whether the parts clear the push-off; a failed check queues the job with FarmLoop off. */
+  clearance: Clearance
+  onRetryClearance: () => void
   /** Build width in mm, for the plate-clip check. */
   bedWidth: number | null
 }) {
   const file = draft.file
   if (!file) return null
   const seconds = plate?.print_time_seconds ?? file.print_time_seconds ?? null
+  const farmLoopBlocked = draft.farmLoop && clearance.state === 'blocked'
 
   return (
     <div className="space-y-4">
@@ -67,14 +75,25 @@ export function ReviewStep({
 
       <PrintSizeCheck fileId={file.id} plateIndex={plate?.index ?? null} bedWidth={bedWidth} />
 
+      {farmLoopBlocked && (
+        <FarmLoopClearanceNote clearance={clearance} onRetry={onRetryClearance} />
+      )}
+
       <dl className="divide-y divide-line rounded-2xl border border-line bg-surface px-4">
         <Row label="Printer">{printer ? printerName(printer) : '–'}</Row>
         <Row label="Start">{START_TEXT[draft.start]}</Row>
         <Row label="FarmLoop">
-          {draft.farmLoop ? (
-            <Badge tone="ok">On</Badge>
-          ) : (
+          {!draft.farmLoop ? (
             <span className="text-muted">Off: waits for “Plate is clear”</span>
+          ) : clearance.state === 'checking' ? (
+            <span className="text-muted">Checking the parts clear the push-off…</span>
+          ) : clearance.state === 'blocked' ? (
+            <span className="flex flex-wrap items-center gap-2">
+              <Badge tone="warn">Off for this job</Badge>
+              <span className="text-muted">waits for “Plate is clear”</span>
+            </span>
+          ) : (
+            <Badge tone="ok">On</Badge>
           )}
         </Row>
         <Row label="Filament">
@@ -121,7 +140,7 @@ export function ReviewStep({
         )}
       </dl>
 
-      {draft.farmLoop && printer && (
+      {draft.farmLoop && !farmLoopBlocked && printer && (
         <section className="space-y-2 rounded-2xl border border-line bg-surface p-4">
           <p className="text-sm text-muted">
             If the printer is free, the first copy starts straight away, so the plate should be

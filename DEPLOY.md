@@ -177,6 +177,15 @@ These send real commands to the printer. Try them with a short test print.
 5. **Print size guard.** On the review, the print's size is shown. A file taller than the
    height limit, or reaching within the side clearance of the left or right edge of the bed
    (`PRINT_LIMITS` in `src/config.ts`), shows a red warning and **Queue anyway**.
+6. **FarmLoop clearance gate.** First measure the inner edges of the FarmLoop
+   posts (X from the bed's left edge) and set `FARMLOOP_CLEARANCE.minX`/`maxX`
+   in `src/config.ts`. Then, with FarmLoop on, pick a file whose part reaches
+   behind Y 210 mm, or one with a prime tower at the back. Options should say
+   _This job will be queued with FarmLoop off_ with the check and the
+   distance, the review should show _Off for this job_ and **… without
+   FarmLoop**, and the queued job should have no FarmLoop badge. A small part
+   in the middle of the plate should queue with FarmLoop on. In the queue, ⋯ →
+   **Turn FarmLoop on** for a job that fails should be refused with the reason.
 
 ## 10. Phase 4 checklist (slicing, plate check, notifications)
 

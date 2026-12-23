@@ -1,8 +1,22 @@
 import { PRINT_LIMITS } from '../config'
 
+/**
+ * One outline from the plate JSON, in bed coordinates (mm): a part's first
+ * layer (its brim and first support layer included when it has a brim), or
+ * the prime tower.
+ */
+export interface PartOutline {
+  /** The object's name in the slicer; "wipe_tower" for the prime tower. */
+  name: string
+  minX: number
+  maxX: number
+  minY: number
+  maxY: number
+}
+
 /** A sliced plate's extent, in bed coordinates (mm). */
 export interface PrintSize {
-  /** Left and right edges of the objects on the plate (X). */
+  /** Left and right edges of everything on the plate (X). */
   minX: number
   maxX: number
   /** Front and back (Y). */
@@ -10,6 +24,14 @@ export interface PrintSize {
   maxY: number
   /** Tallest point the G-code reaches (Z), when the slicer recorded it. */
   height: number | null
+  /** Each outline the plate JSON lists. Empty when it lists none. */
+  outlines: PartOutline[]
+  /**
+   * Parts on the plate, every copy counted, from `slice_info.config`; null
+   * when the file doesn't say. Copies added as instances of one object share
+   * a single outline, so this can be more than the parts in `outlines`.
+   */
+  partCount: number | null
 }
 
 export interface LimitWarning {
@@ -20,7 +42,7 @@ export interface LimitWarning {
 /** Bambu's 256 mm bed, for files whose build volume Bambuddy doesn't report. */
 export const DEFAULT_BED_WIDTH = 256
 
-const mm = (value: number) => `${Math.round(value * 10) / 10} mm`
+export const mm = (value: number) => `${Math.round(value * 10) / 10} mm`
 
 /**
  * Warnings for a print that won't fit this setup: taller than the height

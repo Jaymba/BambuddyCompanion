@@ -257,6 +257,16 @@ So in this app:
    - **App setting `require_plate_clear` off:** "Bambuddy won't wait for plate clearing on any job."
    - **Printer override set** (not null): "This printer's own plate-clear setting overrides FarmLoop."
 
+**Clearance gate** (added Dec 23, 2026): the push-off G-code can't tell whether it can clear the plate, because it never knows where the parts are. So before a job goes into the queue with FarmLoop on, the app reads the parts' outlines and the print's height from the sliced file (§7.3, the same range reads as the size guard) and checks:
+- the back edge of every part, and of the prime tower, is in front of **Y 210 mm**, which keeps the toolhead's landing zone behind the parts clear;
+- the print is no taller than **190 mm**;
+- every part stays between the **FarmLoop posts** (X 5–251 mm, the plate-clip edges, until the posts' inner edges are measured);
+- every part has an outline. Bambu Studio writes one outline per object, from its **first copy** only, so copies added as instances (same object, same rotation) have none; when `Metadata/slice_info.config` lists more parts than there are outlines, the others' positions can't be checked.
+
+If any check fails, or the file can't be read or doesn't say, the job is queued with **FarmLoop off** (both flags false): it prints normally and waits for "Plate is clear". The Options step says so under the FarmLoop switch, naming each failed check and by how much (e.g. "Back edge: the prime tower reaches Y 249 mm, 39 mm past Y 210 mm"); the review shows *Off for this job* and the button reads "… without FarmLoop". Queueing waits until the check has finished. The switch itself, and the choice remembered per printer, are left as they were. **Turn FarmLoop on** in the queue's ⋯ menu runs the same check on the job's file (its library file, or the archive for a reprint) and refuses with the reason. The numbers are `FARMLOOP_CLEARANCE` in `src/config.ts`; the checks are `src/lib/farmLoopClearance.ts`.
+
+Not covered: jobs queued with FarmLoop from Bambuddy's own UI (the app never sees them before the scheduler sends them), and anything that leans out above the first layer: the plate JSON holds each part's **first-layer** footprint (with its brim, if it has one), not its full extent.
+
 **Verify during Phase 3 testing:** run a 2-copy FarmLoop job and confirm the second copy starts on its own after the push-off. If it doesn't, check the three settings above and report back before changing anything.
 
 ---
@@ -300,7 +310,7 @@ Since Dec 21, 2026 there's no New tab: **Print…** (or **Slice and print…**) 
 4. **Options** — Quantity stepper, **FarmLoop switch (default on)**, Start: "When printer is free" / "Top of queue" / "Hold (manual start)". Collapsed "Advanced": bed leveling, flow calibration, timelapse, require previous success.
 5. **Review & Queue** — summary card, one big button. After success, jump to the Queue tab with the new item highlighted.
 
-**Print size guard** (added on request): the review warns, and the button reads "Queue anyway", when the sliced plate is **taller than 190 mm** or reaches within **5 mm of the bed's left or right edge**, where the plate clips sit (X 5–251 mm on the P2S's 256 mm bed). Warnings only. The numbers are `PRINT_LIMITS` in `src/config.ts`. The size is read from the sliced 3MF with HTTP range requests (about 75 KB, not the whole file): the footprint from `Metadata/plate_<n>.json` (`bbox_all`, bed coordinates; objects only, so a brim, skirt or wipe tower isn't included) and the height from the G-code header's `; max_z_height:`. The Library's file details show the same check for a sliced single-plate file. Checked on my files (Dec 20, 2026): the 1 h 11 min P2S_Final is 254 mm wide, wider than the 246 mm between the clips.
+**Print size guard** (added on request): the review warns, and the button reads "Queue anyway", when the sliced plate is **taller than 190 mm** or reaches within **5 mm of the bed's left or right edge**, where the plate clips sit (X 5–251 mm on the P2S's 256 mm bed). Warnings only. The numbers are `PRINT_LIMITS` in `src/config.ts`. The size is read from the sliced 3MF with HTTP range requests (about 75 KB, not the whole file): the footprint from `Metadata/plate_<n>.json` (`bbox_all`, bed coordinates: each object's first layer, or its brim when it has one, plus the prime tower; checked in Bambu Studio's source, `Plater::priv::generate_first_layer_bbox` and `PrintObject::get_first_layer_bbox`) and the height from the G-code header's `; max_z_height:`. The Library's file details show the same check for a sliced single-plate file. Checked on my files (Dec 20, 2026): the 1 h 11 min P2S_Final is 254 mm wide, wider than the 246 mm between the clips.
 
 **Phase 4 slicing step:** if the file needs slicing, add a **preset step** (printer, process and filament presets, or use the file's embedded settings), start the slice job, show progress from `GET /slice-jobs/{job_id}`, then continue to step 2 with the sliced result.
 
@@ -448,8 +458,15 @@ How the slice step picks presets (ported from Bambuddy's `slicePresetPicker.ts`,
 
 ---
 
+### FarmLoop clearance gate (Dec 23, 2026)
+
+**Status (Dec 23, 2026):** built (§6). The app's own reading and checks were run in Node on three P2S files from Bambu Studio 2.09: a Benchy and a 3-part cereal box clear (back edges at Y 136 and Y 200); the 256 mm-deep poop bin riser is stopped at the back edge, 45.9 mm past Y 210. Each check reads about 75 KB in 4 range requests. In mock mode in a phone-size headless Chromium (24 checks): Benchy queues with FarmLoop on; Hinge test (too tall) queues with both flags off, says by how much, and leaves the remembered choice alone; Phone stand's prime tower (plate 1) and its four instance-copied feet (plate 2) are caught; turning FarmLoop off clears the notice; `?scenario=size-unreadable` fails closed and **Check again** recovers; in the queue, FarmLoop on is refused for Hinge test and Phone stand and goes through for all three Cable clips copies. Waiting on DEPLOY.md §9 step 6, and on the posts being measured.
+
+---
+
 ## 11. Open items to confirm with me
 
+- The FarmLoop posts' inner edges, for `FARMLOOP_CLEARANCE.minX`/`maxX` in `src/config.ts` (the plate-clip edges, X 5–251 mm, until measured).
 - Final hostname (placeholder: `print.jaystoltzfus.com`).
 - Repo name, and whether it's public or private (decides whether the VM pulls an image from GHCR, which needs a token for a private repo, or builds from git).
 - How `cloudflared` runs on the VM: on the host, in a host-network container, or in a bridge-network container (decides the Tunnel target, §3.4).

@@ -1,4 +1,5 @@
 import { type QueryKey, useMutation, useQueryClient } from '@tanstack/react-query'
+import { ClearanceError, clearanceProblems } from '../lib/farmLoopClearance'
 import { applyPositions } from '../lib/queue'
 import { showToast } from '../state/toasts'
 import {
@@ -25,6 +26,7 @@ import {
   updateQueueItems,
 } from './endpoints'
 import { ApiError, OfflineError, SessionExpiredError } from './errors'
+import { getQueueItemPrintSize } from './printSize'
 import { queryKeys } from './queries'
 import type {
   PrinterStatus,
@@ -182,6 +184,32 @@ export function useQueueActions() {
     { done: (vars) => vars.message, refresh: queue },
   )
 
+  /**
+   * FarmLoop on for a queued job (every copy), behind the same safety gate as
+   * a new print (PLAN §6): if its parts don't clear the push-off, nothing
+   * changes and the toast says which check failed.
+   */
+  const farmLoopOn = useAction(
+    async (vars: { items: QueueItem[]; name: string }) => {
+      const problems = clearanceProblems(await getQueueItemPrintSize(vars.items[0]))
+      if (problems.length > 0) throw new ClearanceError(problems)
+      // FarmLoop is both flags, and keeps the previous-success safeguard on.
+      await updateQueueItems(
+        vars.items.map((item) => item.id),
+        { gcode_injection: true, clears_plate: true, require_previous_success: true },
+      )
+    },
+    {
+      done: () => 'FarmLoop on',
+      refresh: queue,
+      handleError: (err, vars) => {
+        if (!(err instanceof ClearanceError)) return false
+        showToast(`FarmLoop stays off for ${vars.name}. ${err.message}`, 'danger')
+        return true
+      },
+    },
+  )
+
   /** Releases held jobs. Stops at the first filament complaint and hands it to the caller. */
   const start = useAction(
     async (vars: {
@@ -245,7 +273,7 @@ export function useQueueActions() {
     onSettled: () => void queryClient.invalidateQueries({ queryKey: queryKeys.queueAll }),
   })
 
-  return { update, start, skipPreheat, cancel, remove, resumeAfterFailure, reorder }
+  return { update, farmLoopOn, start, skipPreheat, cancel, remove, resumeAfterFailure, reorder }
 }
 
 /** Library changes (PLAN §5.4). Deleting moves a file to Bambuddy's trash. */

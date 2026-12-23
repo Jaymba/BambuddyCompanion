@@ -5,6 +5,7 @@ import { getLibraryFiles } from '../../api/endpoints'
 import { queryKeys, useFarmLoopSettings, usePlates, usePrintSize } from '../../api/queries'
 import type { LibraryFile, Printer } from '../../api/types'
 import { farmLoopWarnings, isSliced } from '../../lib/farmLoop'
+import { clearanceOf } from '../../lib/farmLoopClearance'
 import { libraryFileName } from '../../lib/format'
 import { DEFAULT_BED_WIDTH, limitWarnings } from '../../lib/printLimits'
 import { readStored, writeStored } from '../../lib/storage'
@@ -69,15 +70,30 @@ export function NewPrintView({
   const plate = plates.data?.plates.find((p) => p.index === plateId)
   const plan = useFilamentPlan(draft.file?.id ?? null, plateId, draft.printerId, draft.manual)
   const printer = printers.find((p) => p.id === draft.printerId)
-  const warnings = farmLoopWarnings(draft.farmLoop, settings.data, printer)
-  // Read on the review only, and only for a sliced file.
+  // Read from the options on (the FarmLoop check shows under its switch), and
+  // only for a sliced file.
   const printSize = usePrintSize(
-    step === 'review' && draft.file && isSliced(draft.file) ? draft.file.id : null,
+    (step === 'options' || step === 'review') && draft.file && isSliced(draft.file)
+      ? draft.file.id
+      : null,
     plateId,
   )
   const sizeWarned =
     !!printSize.data &&
     limitWarnings(printSize.data, plates.data?.build_volume?.x ?? DEFAULT_BED_WIDTH).length > 0
+  // The FarmLoop safety gate: the switch is what you'd like, but the job only
+  // gets FarmLoop once its parts are known to clear the push-off.
+  const clearance = clearanceOf(printSize)
+  const checkingClearance = draft.farmLoop && clearance.state === 'checking'
+  const farmLoopBlocked = draft.farmLoop && clearance.state === 'blocked'
+  const jobFarmLoop = draft.farmLoop && clearance.state === 'clear'
+  const warnings = farmLoopWarnings(draft.farmLoop, settings.data, printer)
+  const reviewWarnings = farmLoopWarnings(
+    draft.farmLoop && !farmLoopBlocked,
+    settings.data,
+    printer,
+  )
+  const retryClearance = () => void printSize.refetch()
 
   const steps: Step[] = [
     ...(isMultiPlate ? (['plate'] as const) : []),
@@ -131,9 +147,11 @@ export function NewPrintView({
   }
 
   const submit = async () => {
+    // Never send FarmLoop before its check has finished (the button waits too).
+    if (checkingClearance) return
     const created = await create.mutateAsync(
       queueBody(
-        { ...draft, plate: plateId },
+        { ...draft, plate: plateId, farmLoop: jobFarmLoop },
         { mapping: plan.mapping, substitutesMaterial: plan.substitutesMaterial },
       ),
     )
@@ -215,7 +233,14 @@ export function NewPrintView({
         />
       )}
       {current === 'options' && (
-        <OptionsStep draft={draft} printers={printers} warnings={warnings} onChange={change} />
+        <OptionsStep
+          draft={draft}
+          printers={printers}
+          warnings={warnings}
+          clearance={clearance}
+          onRetryClearance={retryClearance}
+          onChange={change}
+        />
       )}
       {current === 'review' && (
         <ReviewStep
@@ -224,7 +249,9 @@ export function NewPrintView({
           isMultiPlate={isMultiPlate}
           printer={printer}
           plan={plan}
-          warnings={warnings}
+          warnings={reviewWarnings}
+          clearance={clearance}
+          onRetryClearance={retryClearance}
           bedWidth={plates.data?.build_volume?.x ?? null}
         />
       )}
@@ -237,17 +264,21 @@ export function NewPrintView({
           {current === 'review' ? (
             <button
               type="button"
-              disabled={create.isPending}
+              disabled={create.isPending || checkingClearance}
               onClick={() => void submit().catch(() => {})}
               className={`${buttonStyles.primary} w-full`}
             >
               {create.isPending
                 ? 'Queueing…'
-                : sizeWarned
-                  ? 'Queue anyway'
-                  : draft.quantity > 1
-                    ? `Queue ${draft.quantity} copies`
-                    : 'Add to queue'}
+                : checkingClearance
+                  ? 'Checking FarmLoop clearance…'
+                  : `${
+                      sizeWarned
+                        ? 'Queue anyway'
+                        : draft.quantity > 1
+                          ? `Queue ${draft.quantity} copies`
+                          : 'Add to queue'
+                    }${farmLoopBlocked ? ' without FarmLoop' : ''}`}
             </button>
           ) : (
             <button

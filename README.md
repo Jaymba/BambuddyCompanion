@@ -32,7 +32,7 @@ npm run dev:mock
 Runs on fixture data with a fake live feed. Nothing is sent to Bambuddy, so no
 printer commands can go out. Commands change the local fixtures instead, so every button can be tried. Add
 `?scenario=` and one of `idle`, `plate`, `failed`, `offline`, `farmloop-off`,
-`slice-fail` or `plate-uncalibrated` to the URL to see other states.
+`slice-fail`, `plate-uncalibrated` or `size-unreadable` to the URL to see other states.
 
 ### Scripts
 
